@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { chmod, lstat } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { createIssuer } from './auth/issuer.mjs'
 import { openOAuthStore } from './auth/store.mjs'
 import { openWorkspace } from './files/workspace.mjs'
@@ -46,7 +46,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   }
   const controlAuthorization = 'Bearer ' + randomBytes(32).toString('hex')
   const controlCredential = Buffer.from(controlAuthorization)
-  const workspace = workspacePath ? await openWorkspace(workspacePath, stateDirectory) : undefined
+  let workspace = workspacePath ? await openWorkspace(workspacePath, stateDirectory) : undefined
   const state = { remoteEnabled: false, mode: 'review', workspaceId: workspace?.id ?? null }
   let pause = new AbortController()
   function setMode(mode) {
@@ -94,9 +94,25 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         return json(response, 500, { error: 'AUTH_UNAVAILABLE' })
       }
     }
-    if (request.method === 'POST' && ['/mode', '/approve', '/revoke'].includes(request.url)) {
+    if (request.method === 'POST' && ['/mode', '/approve', '/revoke', '/workspace'].includes(request.url)) {
       try {
         const input = await body(request)
+        if (request.url === '/workspace') {
+          try {
+            if (typeof input.path !== 'string' || !isAbsolute(input.path)) {
+              return json(response, 400, { error: 'INVALID_WORKSPACE' })
+            }
+            const selected = await openWorkspace(input.path, stateDirectory)
+            setMode('off')
+            workspace = selected
+            state.workspaceId = selected.id
+            store.activity.record('workspace_select', 'success')
+            return response.writeHead(204).end()
+          } catch {
+            store.activity.record('workspace_select', 'denied')
+            return json(response, 409, { error: 'WORKSPACE_UNAVAILABLE' })
+          }
+        }
         if (request.url === '/mode' && ['off', 'review', 'edit'].includes(input.mode) &&
             (input.mode === 'off' || (workspace && issuer))) {
           setMode(input.mode)

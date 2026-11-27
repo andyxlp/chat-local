@@ -135,6 +135,10 @@ export function workspaceHandler(workspace, grant, state, pauseSignal, activity)
         return failure('FILE_UNAVAILABLE')
       }
     })
+    register('get_current_project', {
+      description: 'Return the opaque identifier for the approved current workspace.',
+      inputSchema: schema({}), annotations: { readOnlyHint: true },
+    }, 'read', () => result({ workspaceId: workspace.id }))
     register('read_file', {
       description: 'Read a bounded UTF-8 file with optional line or byte range.',
       inputSchema: schema({ path, ...ranges }, ['path']), annotations: { readOnlyHint: true },
