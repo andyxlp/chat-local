@@ -18,7 +18,7 @@ function fileMetadata(bytes, encoding, bom) {
 }
 
 export function encodeWorkspaceText(value, { encoding = 'utf-8', bom = encoding !== 'utf-8' } = {}) {
-  if (!signatures.has(encoding) || !value.isWellFormed() || (encoding !== 'utf-8' && !bom)) {
+  if (!signatures.has(encoding) || !value.isWellFormed() || value.includes('\0') || (encoding !== 'utf-8' && !bom)) {
     throw new TextEncodingError('Invalid or unsupported text encoding')
   }
   const content = Buffer.from(value, encoding === 'utf-8' ? 'utf8' : 'utf16le')
@@ -39,7 +39,13 @@ export function decodeWorkspaceText(bytes) {
   const encoding = detected?.[0] ?? 'utf-8'
   const bom = detected?.[1].length ?? 0
   const decoder = new TextDecoder(encoding, { fatal: true, ignoreBOM: true })
-  const content = decoder.decode(bytes.subarray(bom))
+  let content
+  try {
+    content = decoder.decode(bytes.subarray(bom))
+  } catch {
+    throw new TextEncodingError('Invalid text encoding')
+  }
+  if (content.includes('\0')) throw new TextEncodingError('Text contains a NUL character')
   return {
     content,
     metadata: fileMetadata(bytes, encoding, bom !== 0),

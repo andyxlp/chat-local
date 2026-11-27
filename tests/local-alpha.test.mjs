@@ -286,6 +286,22 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const nested = (await call('read_files', { paths: ['notes/nested.txt', 'linked-notes/nested.txt'] })).structuredContent
   assert.equal(nested.files[0].content, 'first\nlocal fixture in notes\n')
   assert.equal(nested.files[1].code, 'FILE_UNAVAILABLE')
+  const binary = Buffer.from('fixture binary\0data')
+  await writeFile(join(workspace, 'notes', 'binary.dat'), binary)
+  await writeFile(join(workspace, 'notes', 'invalid.dat'), Buffer.from([0xc3, 0x28]))
+  assert.equal((await call('read_file', { path: 'notes/binary.dat', offset: 0, limit: 7 }))
+    .structuredContent.code, 'INVALID_TEXT_ENCODING')
+  assert.deepEqual((await call('read_files', { paths: ['notes/binary.dat', 'notes/invalid.dat'] }))
+    .structuredContent.files, [{ code: 'INVALID_TEXT_ENCODING' }, { code: 'INVALID_TEXT_ENCODING' }])
+  assert.deepEqual((await call('search_files', { path: 'notes', query: 'fixture binary' }))
+    .structuredContent.entries, [])
+  assert.equal((await call('edit_file', {
+    path: 'notes/binary.dat', expected_sha256: createHash('sha256').update(binary).digest('hex'),
+    old_text: 'fixture', new_text: 'changed', preview: true,
+  })).structuredContent.code, 'INVALID_TEXT_ENCODING')
+  assert.equal((await call('write_file', { path: 'binary-new.dat', content: 'fixture\0data' }))
+    .structuredContent.code, 'INVALID_TEXT_ENCODING')
+  await assert.rejects(readFile(join(workspace, 'binary-new.dat')), { code: 'ENOENT' })
   assert.equal((await call('read_file', { path: 'notes/nested.txt', start_line: 2, end_line: 2 })).content[0].text,
     'local fixture in notes')
   const reportName = 'Báo cáo 2026.txt'

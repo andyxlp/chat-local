@@ -176,6 +176,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1), including the OAuth-to-MCP demo and grant cancellation fixtures. `git diff --check` passed.
 - `npm run --silent benchmark:daemon -- 5 1`, run alongside tests, reported two Off-mode RSS samples of 65,175,552 and 86,441,984 bytes, mean CPU 0.097% of one core, and median readiness 315 ms. The short runs do not establish the memory target or a startup improvement. Both ten-minute Off-mode runs are pending. Active-mode memory, native dashboard, tunnel, and package measurements remain open.
 
+### Reject binary content in text tools
+
+- Partial F01–F05/F07/T17. Text reads and edit previews reject decoded NUL characters and malformed text with `INVALID_TEXT_ENCODING`. A byte range cannot return a text prefix from such a file. Batch reads report encoding failures per item, search skips those files, and new text writes reject embedded NUL characters. BOM-marked UTF-16 continues to work because validation checks decoded characters.
+- The loopback regression first failed on a ranged read of synthetic NUL-containing content, then passed after validation moved to the shared text codec. `node --test tests/local-alpha.test.mjs` passed 2/2. `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. F29 binary transfer remains pending.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

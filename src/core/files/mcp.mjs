@@ -77,7 +77,6 @@ async function search(workspace, args, signal) {
         signal.throwIfAborted()
         return
       }
-      if (content.includes('\0')) return
       const lines = content.split(/\r?\n/)
       for (const [index, line] of lines.entries()) {
         if (line.includes(args.query)) matches.push({ path: name, line: index + 1, text: line.trim().slice(0, 200) })
@@ -166,9 +165,9 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
         try {
           const { content, metadata } = decodeWorkspaceText(await workspace.read(path, signal))
           file = { content, ...metadata }
-        } catch {
+        } catch (error) {
           signal.throwIfAborted()
-          file = { code: 'FILE_UNAVAILABLE' }
+          file = { code: error instanceof TextEncodingError ? 'INVALID_TEXT_ENCODING' : 'FILE_UNAVAILABLE' }
         }
         bytes += Buffer.byteLength(JSON.stringify(file))
         if (bytes > 128 * 1024) return failure('LIMIT_EXCEEDED')
