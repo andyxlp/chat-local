@@ -5,8 +5,9 @@ import { connectHarness, fakeClock, fixtureText, mockTunnel, startHarness } from
 test('SDK client lists and reads only the synthetic fixture', async t => {
   const harness = await startHarness()
   t.after(() => harness.close())
-  const client = await connectHarness(harness)
+  const { client, transport } = await connectHarness(harness)
   t.after(() => client.close())
+  assert.equal(transport.protocolVersion, '2026-07-28')
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['read_fixture'])
   const result = await client.callTool({ name: 'read_fixture', arguments: {} })
   assert.equal(result.content[0].text, fixtureText)

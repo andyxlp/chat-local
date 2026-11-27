@@ -84,9 +84,12 @@ export async function startHarness() {
 }
 
 export async function connectHarness({ url, authorization }) {
-  const client = new Client({ name: 'ChatLocal fixture client', version: '0.0.0' })
-  await client.connect(new StreamableHTTPClientTransport(url, {
+  const client = new Client({ name: 'ChatLocal fixture client', version: '0.0.0' }, {
+    versionNegotiation: { mode: { pin: '2026-07-28' } },
+  })
+  const transport = new StreamableHTTPClientTransport(url, {
     requestInit: { headers: { authorization } },
-  }))
-  return client
+  })
+  await client.connect(transport)
+  return { client, transport }
 }

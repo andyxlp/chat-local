@@ -7,7 +7,7 @@ for (let run = 0; run < 5; run++) {
   const harness = await startHarness()
   try {
     startupMs.push(harness.readyMs)
-    const client = await connectHarness(harness)
+    const { client } = await connectHarness(harness)
     try {
       const start = performance.now()
       const result = await client.callTool({ name: 'read_fixture', arguments: {} })
