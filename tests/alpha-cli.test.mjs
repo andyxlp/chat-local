@@ -115,3 +115,15 @@ test('one-command demo defaults to denying the pairing', { timeout: 10000 }, asy
   assert.match(output, /Pairing denied\. No grant issued\./)
   assert.doesNotMatch(output, /OAuth grant issued|MCP write verified/)
 })
+
+test('daemon benchmark reports five fresh process starts and independent idle samples', { timeout: 10000 }, async () => {
+  const script = fileURLToPath(new URL('../scripts/benchmark-daemon.mjs', import.meta.url))
+  const { stdout } = await run(process.execPath, [script, '1', '0'])
+  const report = JSON.parse(stdout)
+  assert.equal(report.scope, 'Standalone loopback daemon')
+  assert.equal(report.coldStartsMs.length, 5)
+  assert.ok(report.coldStartMedianMs > 0)
+  assert.ok(report.idle.samples >= 2)
+  assert.ok(report.idle.rssP95Bytes > 0)
+  assert.ok(report.idle.meanCpuPercent >= 0)
+})

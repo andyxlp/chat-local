@@ -165,6 +165,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Locally verified YAML structure and action inputs against the pinned files. A clean `npm ci --ignore-scripts --no-fund --no-audit` with workspace-local cache succeeded. `npm audit --ignore-scripts --audit-level=high` reported zero known vulnerabilities, `npm test` passed 17/17, the approval demo passed, and `git diff --check` passed.
 - Hosted GitHub Actions result is NOT RUN. Local results do not establish hosted runner compatibility, independent review, actual ChatGPT pairing, or a release gate pass.
 
+### Standalone daemon benchmark
+
+- `npm test` passed 18/18 and `git diff --check` passed. `npm run benchmark:daemon` now measures five fresh daemon processes and a default ten-minute idle interval. It uses a synthetic workspace and OAuth registration with the daemon in Off mode. No client SDK, app UI, tunnel, or job runs inside the measured process.
+- A short five-second harness check on Apple M1 with Node 26.13.1 measured median process readiness of 173 ms and two RSS samples of 86,671,360 and 109,461,504 bytes. These samples are smoke evidence only. The ten-minute Off-mode run has started; T27 and A18 remain open.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
