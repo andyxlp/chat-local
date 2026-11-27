@@ -232,13 +232,18 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 
 - Partial S12/P10/T18. ChatLocal tells the client to treat file contents and tool data as untrusted, explain elevated actions, wait for local approval, and check state before retrying a mutation. Authorization remains enforced by the daemon. The loopback regression first found no instructions in the 2025-11-25 handshake. It now verifies the same instructions in that handshake and in 2026-07-28 SDK discovery. `npm test` passed 20/20 on Apple M1 (macOS 26.5.2, Node 26.13.1). Actual ChatGPT rendering and behavior remain unverified.
 
+### Refuse startup with corrupt OAuth state
+
+- Partial S05/S16/T05. Startup runs SQLite `quick_check` and validates that OAuth records contain JSON objects. Failed initialization closes the database, including failures during statement preparation. Corrupt state is preserved for recovery.
+- The regression first observed successful startup with a malformed OAuth record inside an intact SQLite database. It now verifies rejection for that case and for an invalid database file, no surviving control socket or MCP listener, preservation of the corrupt bytes or record, and recovery on the same port after repair of the synthetic fixture. `npm test` passed 21/21 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. This does not test schema-valid semantic corruption of token fields or an operator recovery interface.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
 
 | Controls | Evidence entry point | Remaining evidence |
 |---|---|---|
-| S02–S05, S07, S13 / T02–T05, T07 | [Loopback authorization and private control tests](../tests/local-alpha.test.mjs) verify unauthenticated denial, exact pairing approval, redirect/resource/PKCE binding, consent expiry, refresh and client isolation. [State tests](../tests/oauth-store.test.mjs) verify replay-family deletion across restart. | Actual client and proxy behavior, corrupt-state recovery, broader expiry cases. |
+| S02–S05, S07, S13 / T02–T05, T07 | [Loopback authorization and private control tests](../tests/local-alpha.test.mjs) verify unauthenticated denial, exact pairing approval, redirect/resource/PKCE binding, consent expiry, refresh and client isolation. [State tests](../tests/oauth-store.test.mjs) verify replay-family deletion across restart. [CLI lifecycle tests](../tests/alpha-cli.test.mjs) verify fail-closed startup for corrupt OAuth state. | Actual client and proxy behavior, operator recovery, broader expiry cases. |
 | S06, S20 / T06, T10 | [Authorization tests](../tests/local-alpha.test.mjs) verify expiry, refresh replay, and a workspace change canceling incomplete uploads. [Policy tests](../tests/workspace-policy.test.mjs) verify grant and mode ceilings. | Cancellation during a native file operation and any future long-lived stream or job. |
 | S08–S10 / T08–T10, T17 | [Loopback file assertions](../tests/local-alpha.test.mjs) verify bounded reads and creates, protected paths, metadata, encodings, conflict responses and replacement-root denial. | Concurrent path and mount changes, open F03/F05 in-place replacement and nested create requirements. |
 | S12, S16, S17 / T14, T15, T18 | [Loopback tests](../tests/local-alpha.test.mjs) verify published instructions, request bounds, grant-specific behavior and redacted diagnostics. [CLI tests](../tests/alpha-cli.test.mjs) verify startup error redaction. | Egress capture and hosted client behavior, sustained load and edge limits. |

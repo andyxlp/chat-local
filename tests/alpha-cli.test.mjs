@@ -3,6 +3,7 @@ import { execFile, spawn } from 'node:child_process'
 import { lstat, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -81,6 +82,50 @@ test('alpha refuses to replace a non-socket at the reserved control path', async
   await rm(unexpected)
   const service = await startLocalAlpha(state)
   await service.close()
+})
+
+test('alpha refuses to start with corrupt OAuth state and preserves it for recovery', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-state-recovery-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const workspace = join(directory, 'workspace')
+  const state = join(directory, 'state')
+  const dbPath = join(state, 'oauth.sqlite')
+  await mkdir(workspace)
+  await mkdir(state, { mode: 0o700 })
+  await writeFile(dbPath, 'synthetic corrupt state', { mode: 0o600 })
+  await assert.rejects(startLocalAlpha(state, { workspace }))
+  await assert.rejects(lstat(join(state, 'control.sock')), { code: 'ENOENT' })
+  assert.equal(await readFile(dbPath, 'utf8'), 'synthetic corrupt state')
+
+  await rm(dbPath)
+  const initial = await startLocalAlpha(state, { workspace })
+  const port = Number(initial.mcpUrl.port)
+  await initial.close()
+  const db = new DatabaseSync(dbPath)
+  const corrupt = 'not a JSON object'
+  try {
+    db.prepare('INSERT INTO oauth_records (model, id, payload, expires) VALUES (?, ?, ?, ?)')
+      .run('WorkspaceGrant', 'synthetic-record', corrupt, Math.floor(Date.now() / 1000) + 60)
+    let unexpected
+    try {
+      await assert.rejects(async () => { unexpected = await startLocalAlpha(state, { workspace, port }) })
+    } finally {
+      await unexpected?.close()
+    }
+    await assert.rejects(lstat(join(state, 'control.sock')), { code: 'ENOENT' })
+    await assert.rejects(fetch(initial.mcpUrl, { signal: AbortSignal.timeout(3000) }),
+      error => error.cause?.code === 'ECONNREFUSED')
+    assert.equal(db.prepare('SELECT payload FROM oauth_records').get().payload, corrupt)
+    db.exec('DELETE FROM oauth_records')
+  } finally {
+    db.close()
+  }
+  const repaired = await startLocalAlpha(state, { workspace, port })
+  try {
+    assert.equal((await fetch(repaired.mcpUrl)).status, 401)
+  } finally {
+    await repaired.close()
+  }
 })
 
 async function runDemo(decision) {

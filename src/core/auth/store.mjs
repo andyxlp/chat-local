@@ -7,24 +7,36 @@ const digest = value => createHash('sha256').update(value).digest('hex')
 
 export function openOAuthStore(path, onGrantRevoked = () => {}) {
   const db = openPrivateDatabase(path, 2000)
-  let activity
   try {
-    db.exec(`
-      PRAGMA secure_delete = ON;
-      PRAGMA synchronous = FULL;
-      CREATE TABLE IF NOT EXISTS oauth_records (
-        model TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
-        expires INTEGER NOT NULL, consumed INTEGER, grant_id TEXT, uid TEXT, user_code TEXT,
-        PRIMARY KEY (model, id)
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS oauth_expiry ON oauth_records(expires);
-      CREATE INDEX IF NOT EXISTS oauth_grant ON oauth_records(grant_id);
-    `)
-    activity = openActivity(db)
+    return initializeStore(db, onGrantRevoked)
   } catch (error) {
     db.close()
     throw error
   }
+}
+
+function initializeStore(db, onGrantRevoked) {
+  if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') {
+    throw new Error('OAuth database integrity check failed')
+  }
+  db.exec(`
+    PRAGMA secure_delete = ON;
+    PRAGMA synchronous = FULL;
+    CREATE TABLE IF NOT EXISTS oauth_records (
+      model TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
+      expires INTEGER NOT NULL, consumed INTEGER, grant_id TEXT, uid TEXT, user_code TEXT,
+      PRIMARY KEY (model, id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS oauth_expiry ON oauth_records(expires);
+    CREATE INDEX IF NOT EXISTS oauth_grant ON oauth_records(grant_id);
+  `)
+  const invalidPayload = db.prepare(`
+    SELECT 1 FROM oauth_records
+    WHERE CASE WHEN json_valid(payload) THEN json_type(payload) <> 'object' ELSE 1 END
+    LIMIT 1
+  `).get()
+  if (invalidPayload) throw new Error('OAuth record payload is invalid')
+  const activity = openActivity(db)
   const find = db.prepare('SELECT payload, consumed FROM oauth_records WHERE model = ? AND id = ? AND expires > ?')
   const findUid = db.prepare('SELECT payload, consumed FROM oauth_records WHERE model = ? AND uid = ? AND expires > ?')
   const findUserCode = db.prepare('SELECT payload, consumed FROM oauth_records WHERE model = ? AND user_code = ? AND expires > ?')
