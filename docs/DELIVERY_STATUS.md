@@ -331,6 +331,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S03/S05/S20/R01/T04/T05/T10. A loopback fixture restarts the same state on a different port, verifies denial of the original resource's bearer, and verifies rejection of refresh with `invalid_target`. Restoring the original URL allows the original refresh token to rotate and read again without new consent. The fixture also verifies that entering Edit leaves a grant issued in Review read-only and creates no file.
 - `node --test tests/local-alpha.test.mjs` passed 3/3, `npm test` passed 33/33, and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). These are loopback restart checks. Stable HTTPS, hosted reconnect, and independent review remain unverified.
 
+### Verify retained grants and pending pairing behavior during pause
+
+- Partial S04/S06/R06/T03/T05/T06. The loopback fixture approves a pending OAuth request, pauses before the browser continues, and verifies HTTP 410 with no callback. It then rotates an existing grant's refresh token while Off, verifies `REMOTE_PAUSED` for its new access token, resumes Review, and reads with the same grant. `npm test` passed 33/33 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This test does not exercise tunnel shutdown or hosted retry. [Loopback test](../tests/local-alpha.test.mjs)
+- [Workspace write commit decision](adr/0002-workspace-write-commit.md) documents the active create/preview behavior and the concrete evidence needed to enable in-place replacement and nested creation. The mandatory write requirements remain open.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
