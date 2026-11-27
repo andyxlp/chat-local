@@ -13,26 +13,32 @@ export function openActivity(db) {
       id INTEGER PRIMARY KEY,
       time INTEGER NOT NULL,
       operation TEXT NOT NULL,
-      outcome TEXT NOT NULL
+      outcome TEXT NOT NULL,
+      client_id TEXT
     ) STRICT
   `)
-  const insert = db.prepare('INSERT INTO activity (time, operation, outcome) VALUES (?, ?, ?)')
+  if (!db.prepare('PRAGMA table_info(activity)').all().some(column => column.name === 'client_id')) {
+    db.exec('ALTER TABLE activity ADD COLUMN client_id TEXT')
+  }
+  const insert = db.prepare('INSERT INTO activity (time, operation, outcome, client_id) VALUES (?, ?, ?, ?)')
   const trim = db.prepare(`
     DELETE FROM activity WHERE time <= ? OR id <= (
       SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET ?
     )
   `)
-  const recent = db.prepare('SELECT time, operation, outcome FROM activity ORDER BY id DESC')
+  const recent = db.prepare('SELECT time, operation, outcome, client_id AS clientId FROM activity ORDER BY id DESC')
   const removeAll = db.prepare('DELETE FROM activity')
   let degraded = false
   return {
-    record(operation, outcome) {
+    record(operation, outcome, clientId) {
       if (!operations.has(operation) || !outcomes.has(outcome)) return
+      const registeredClient = typeof clientId === 'string' && clientId.length > 0 && clientId.length <= 128 &&
+        !/[^!-~]/.test(clientId) ? clientId : null
       try {
         const now = Date.now()
         db.exec('BEGIN IMMEDIATE')
         try {
-          insert.run(now, operation, outcome)
+          insert.run(now, operation, outcome, registeredClient)
           trim.run(now - retentionMs, capacity)
           db.exec('COMMIT')
         } catch (error) {

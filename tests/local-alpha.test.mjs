@@ -444,9 +444,9 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const beforeRestart = await history()
   assert.equal(beforeRestart.status, 200)
   const events = JSON.parse(beforeRestart.body).events
-  assert.ok(events.some(event => event.operation === 'read_file' && event.outcome === 'success'))
+  assert.ok(events.some(event => event.operation === 'read_file' && event.outcome === 'success' && event.clientId === 'fixture-client'))
   assert.ok(events.some(event => event.operation === 'write_file' && event.outcome === 'denied'))
-  assert.ok(events.some(event => event.operation === 'pairing_approve' && event.outcome === 'success'))
+  assert.ok(events.some(event => event.operation === 'pairing_approve' && event.outcome === 'success' && event.clientId === 'fixture-client'))
   for (const secret of [tokens.access_token, tokens.refresh_token, pairing.code, 'sample.txt', workspace, 'local fixture']) {
     assert.equal(beforeRestart.body.includes(secret), false)
   }
@@ -570,6 +570,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   } finally {
     await otherClient.client.close()
   }
+
+  const otherEvents = JSON.parse((await history()).body).events
+  assert.ok(otherEvents.some(event => event.operation === 'read_file' && event.outcome === 'success' &&
+    event.clientId === 'second-client'))
+  assert.equal((await diagnostics()).body.includes('second-client'), false)
 
   // Use a fresh code for the malformed exchange. It must never produce a token.
   const secondStart = await browser('/auth?' + params)

@@ -109,11 +109,12 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
   return toNodeHandler(createMcpHandler(() => {
     const server = new McpServer({ name: 'ChatLocal', version: '0.0.0' })
     const register = (name, options, capability, operation) => server.registerTool(name, options, async (args, extra) => {
+      const record = outcome => activity.record(name, outcome, grant.clientId)
       const denial = workspaceDenial({
         grant, state, workspaceId: workspace.id, capability, now: Date.now(),
       })
       if (denial) {
-        activity.record(name, 'denied')
+        record('denied')
         return failure(denial)
       }
       try {
@@ -124,16 +125,16 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
         const outcome = await operation(args, signal)
         signal.throwIfAborted()
         if (Date.now() >= grant.expiresAt) {
-          activity.record(name, 'denied')
+          record('denied')
           return failure('REVOKED')
         }
         const files = outcome.structuredContent?.files ?? []
         const failures = files.filter(file => file.code).length
-        if (outcome.isError || (failures > 0 && failures === files.length)) activity.record(name, 'failed')
-        else activity.record(name, failures > 0 ? 'partial' : 'success')
+        if (outcome.isError || (failures > 0 && failures === files.length)) record('failed')
+        else record(failures > 0 ? 'partial' : 'success')
         return outcome
       } catch (error) {
-        activity.record(name, 'failed')
+        record('failed')
         if (error instanceof TextEncodingError) return failure('INVALID_TEXT_ENCODING')
         if (error instanceof WorkspaceConflict) return failure('VERSION_CONFLICT')
         if (error instanceof RangeError) return failure('INVALID_RANGE')

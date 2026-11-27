@@ -153,6 +153,12 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial P06/S03/S20/T03–T06: the local alpha accepts one registration object or an array of up to eight clients. Newly issued grants show the registered client in the owner console. Resource checks bind the token to the configured client and its OAuth grant before resolving the workspace grant. Existing grants without a recorded client label still use the authoritative OAuth grant binding.
 - The loopback fixture uses a public client and a confidential client in the same browser session. It verifies separate approval, rejection of a code exchange under the wrong client, rejection of an incorrect client secret, and continued MCP read access for the second client after revocation of the first client's family. Live hosted-client isolation and future job/session ownership remain unverified.
 
+### Client attribution in owner activity
+
+- `npm test` passed 17/17 and `git diff --check` passed.
+- Partial P11/F24/S17/T15: owner-only activity includes the locally registered client ID for authenticated tool calls and matched pairing decisions. An explicit revocation records the client when its binding contains that label. Control-only events and older activity rows have no client label. The SQLite migration preserves older history.
+- The loopback tests verify client attribution for two locally registered clients, preserve redaction of secrets and workspace data, and verify that the shareable diagnostic preview still omits client IDs.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

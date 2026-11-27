@@ -183,13 +183,14 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
             capabilities: state.mode === 'edit' ? ['read', 'write'] : ['read'],
           } : undefined
           const decided = (!approve || binding) && issuer?.decidePairing(input.id, input.code, binding)
-          store.activity.record(approve ? 'pairing_approve' : 'pairing_deny', decided ? 'success' : 'denied')
+          store.activity.record(approve ? 'pairing_approve' : 'pairing_deny',
+            decided ? 'success' : 'denied', decided?.clientId)
           if (decided) return response.writeHead(204).end()
         }
         if (request.url === '/revoke' && issuer && typeof input.grantId === 'string' &&
             /^[a-zA-Z0-9_-]{20,256}$/.test(input.grantId)) {
-          await issuer.revoke(input.grantId)
-          store.activity.record('grant_revoke', 'success')
+          const clientId = await issuer.revoke(input.grantId)
+          store.activity.record('grant_revoke', 'success', clientId)
           return response.writeHead(204).end()
         }
         return json(response, 409, { error: 'CONTROL_REJECTED' })

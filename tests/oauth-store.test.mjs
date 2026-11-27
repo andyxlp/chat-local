@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { openOAuthStore } from '../src/core/auth/store.mjs'
 
@@ -47,6 +48,34 @@ test('activity history retains at most 1000 events for seven days', async t => {
     assert.equal(events[0].time, 2001)
     t.mock.timers.tick(7 * 24 * 60 * 60 * 1000)
     assert.deepEqual(store.activity.history().events, [])
+  } finally {
+    store.close()
+  }
+})
+
+test('activity migration preserves entries that predate client attribution', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-activity-migration-')
+  t.after(() => rm(directory, { force: true, recursive: true }))
+  const path = join(directory, 'oauth.sqlite')
+  const time = Date.now()
+  await writeFile(path, '', { mode: 0o600 })
+  const old = new DatabaseSync(path)
+  try {
+    old.exec(`
+      CREATE TABLE activity (
+        id INTEGER PRIMARY KEY, time INTEGER NOT NULL, operation TEXT NOT NULL, outcome TEXT NOT NULL
+      ) STRICT
+    `)
+    old.prepare('INSERT INTO activity (time, operation, outcome) VALUES (?, ?, ?)').run(time, 'mode_review', 'success')
+  } finally {
+    old.close()
+  }
+  const store = openOAuthStore(path)
+  try {
+    assert.deepEqual({ ...store.activity.history().events[0] },
+      { time, operation: 'mode_review', outcome: 'success', clientId: null })
+    store.activity.record('read_file', 'success', 'registered-client')
+    assert.equal(store.activity.history().events[0].clientId, 'registered-client')
   } finally {
     store.close()
   }

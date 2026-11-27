@@ -100,16 +100,20 @@ export function createIssuer(resource, registration, adapter) {
       if (oauthGrant?.clientId !== token.clientId) return undefined
       const grant = await workspaceGrants.find(token.grantId)
       if (!grant || (grant.clientId && grant.clientId !== token.clientId)) return undefined
-      return { ...grant, expiresAt: Math.min(grant.expiresAt, token.exp * 1000) }
+      return { ...grant, clientId: token.clientId, expiresAt: Math.min(grant.expiresAt, token.exp * 1000) }
     },
-    revoke: id => workspaceGrants.revokeByGrantId(id),
+    async revoke(id) {
+      const grant = await workspaceGrants.find(id)
+      await workspaceGrants.revokeByGrantId(id)
+      return grant?.clientId
+    },
     decidePairing(id, code, binding) {
       const entry = activePairing(id)
       if (entry?.status !== 'pending' || typeof code !== 'string' || !/^[a-f0-9]{24}$/.test(code) ||
           !timingSafeEqual(Buffer.from(code), Buffer.from(entry.code))) return false
       entry.status = binding ? 'approved' : 'denied'
       entry.binding = binding
-      return true
+      return entry.context
     },
     async pair(request, response, id, json) {
       let details
