@@ -12,9 +12,12 @@ const secretName = /^(?:id_(?:rsa|dsa|ed25519|ecdsa)(?:\.|$)|authorized_keys$)|(
 export class WorkspaceConflict extends Error {}
 export class WorkspaceLimit extends Error {}
 
+function protectedDirectory(name) {
+  return name.startsWith('.') || /^(?:Library|node_modules)$/i.test(name)
+}
+
 function visibleName(name) {
-  return safeName.test(name) && !secretName.test(name) &&
-    !/^(?:Library|node_modules)$/i.test(name)
+  return safeName.test(name) && !secretName.test(name) && !protectedDirectory(name)
 }
 
 function decodeEntries(buffer) {
@@ -27,9 +30,10 @@ function decodeEntries(buffer) {
 export async function openWorkspace(path, stateDirectory) {
   const root = await realpath(path)
   const state = await realpath(stateDirectory)
-  if (root === '/' || root === homedir() || root === state ||
-      root.startsWith(state + '/') || state.startsWith(root + '/') ||
-      root === '/Users' || /\/(?:Library|\.git|\.ssh|\.aws|\.gnupg|\.codex)(?:\/|$)/i.test(root)) {
+  const home = await realpath(homedir())
+  if (root === '/' || root === home || home.startsWith(root + '/') ||
+      root === state || root.startsWith(state + '/') || state.startsWith(root + '/') ||
+      root.split('/').some(protectedDirectory)) {
     throw new Error('Workspace overlaps protected storage')
   }
   const identity = await stat(root, { bigint: true })

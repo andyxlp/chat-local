@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { request } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { link, mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
@@ -84,6 +85,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   await writeFile(join(workspace, 'notes', 'nested.txt'), 'first\nlocal fixture in notes\n')
   await symlink('notes', join(workspace, 'linked-notes'))
   await writeFile(join(workspace, 'notes', 'credentials.txt'), 'local fixture secret')
+  const hiddenWorkspace = join(directory, '.config', 'normal-name')
+  await mkdir(hiddenWorkspace, { recursive: true })
+  const hiddenAlias = join(directory, 'config-alias')
+  await symlink(hiddenWorkspace, hiddenAlias)
+  execFileSync('/usr/bin/mkfifo', [join(workspace, 'notes', 'pipe.txt')])
   await writeFile(join(workspace, 'sample.txt'), 'local fixture')
   await symlink('sample.txt', join(workspace, 'link.txt'))
   const external = join(directory, 'outside.txt')
@@ -289,6 +295,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
 
   assert.equal((await call('get_file_info', { path: 'notes' })).structuredContent.type, 'directory')
   assert.equal((await call('get_file_info', { path: 'notes/credentials.txt' })).isError, true)
+  assert.equal((await call('read_file', { path: 'notes/pipe.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
+  assert.equal((await call('get_file_info', { path: 'notes/pipe.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
+  assert.equal((await call('write_file', { path: 'notes/pipe.txt', content: 'denied' })).isError, true)
+  const names = (await call('list_directory', { path: 'notes' })).structuredContent.entries.map(entry => entry.name)
+  assert.equal(names.includes('pipe.txt') || names.includes('credentials.txt'), false)
   assert.deepEqual((await call('search_files', { query: 'local fixture' })).structuredContent.entries
     .map(entry => entry.path), ['notes/nested.txt', 'sample.txt'])
   const { client } = await connectHarness({ url: service.mcpUrl, authorization: 'Bearer ' + tokens.access_token })
@@ -389,6 +400,8 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   await mkdir(nextWorkspace)
   await writeFile(join(nextWorkspace, 'sample.txt'), 'second workspace')
   assert.equal((await post('/workspace', { path: state })).status, 409)
+  assert.equal((await post('/workspace', { path: hiddenWorkspace })).status, 409)
+  assert.equal((await post('/workspace', { path: hiddenAlias })).status, 409)
   assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
   assert.equal((await post('/workspace', { path: nextWorkspace })).status, 204)
   const paused = await fetch(service.mcpUrl, { headers: bearer })
@@ -407,6 +420,9 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await call('read_file', { path: 'sample.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
   assert.equal((await call('list_directory', {})).structuredContent.code, 'FILE_UNAVAILABLE')
   await rm(workspace, { recursive: true, force: true })
+  await symlink(moved, workspace)
+  assert.equal((await call('read_file', { path: 'sample.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
+  await rm(workspace)
   await rename(moved, workspace)
   const nearExpiry = issuedAt + tokens.expires_in * 1000 - 150
   t.mock.timers.setTime(nearExpiry)

@@ -14,9 +14,13 @@
 static int same_root(int fd, const char *path, const struct stat *approved) {
     struct stat current;
     if (fstat(fd, &current) || current.st_dev != approved->st_dev ||
-        current.st_ino != approved->st_ino || lstat(path, &current)) return 0;
-    return S_ISDIR(current.st_mode) && current.st_dev == approved->st_dev &&
+        current.st_ino != approved->st_ino) return 0;
+    int named = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+    if (named < 0) return 0;
+    int match = !fstat(named, &current) && current.st_dev == approved->st_dev &&
         current.st_ino == approved->st_ino;
+    close(named);
+    return match;
 }
 
 static ssize_t read_bounded(int fd, unsigned char *buffer) {
@@ -176,6 +180,8 @@ int main(int argc, char **argv) {
             before.st_size != after.st_size ||
             before.st_mtimespec.tv_sec != after.st_mtimespec.tv_sec ||
             before.st_mtimespec.tv_nsec != after.st_mtimespec.tv_nsec ||
+            before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec ||
+            before.st_ctimespec.tv_nsec != after.st_ctimespec.tv_nsec ||
             fstatat(dir, name, &listed, AT_SYMLINK_NOFOLLOW) ||
             after.st_ino != listed.st_ino || after.st_dev != listed.st_dev || listed.st_nlink != 1 ||
             !same_root(rootfd, root, &approved) ||
@@ -190,7 +196,7 @@ int main(int argc, char **argv) {
         .st_dev = (dev_t)strtoull(argv[6], NULL, 10),
         .st_ino = (ino_t)strtoull(argv[7], NULL, 10)
     };
-    int stage = open(staging, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int stage = open(staging, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
     if (stage < 0 || !same_root(stage, staging, &staging_identity) ||
         staging_identity.st_dev != approved.st_dev) return 1;
     char temp[64];

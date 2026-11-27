@@ -118,6 +118,12 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial R06/R07/T22/T26: a separate owner-private SQLite lease serializes daemon startup for one state directory. Recovery probes the reserved owner socket and removes it only after a refused connection and a matching inode recheck. A live instance or unrelated file blocks startup.
 - A synthetic process test demonstrated a stale socket after SIGKILL, then verified restart on the same port with the existing OAuth database inode. The listener rejected unauthenticated traffic after restart. A second test verified that a non-socket at the reserved path is preserved. Real connector recovery, wake, soak, and native app supervision remain unverified.
 
+### Workspace boundary checks
+
+- `npm test` passed 14/14 and `git diff --check` passed. The loopback fixture rejected a protected hidden configuration folder as a workspace, including selection through a symlink alias. It rejected a named pipe in read and metadata calls, filtered it from directory listings, and rejected substituting the approved workspace root with a symlink.
+- Partial S08/S09/T08/T09: the helper reopens the canonical root and staging paths with no-follow checks and compares directory identity. Reads also verify change time before returning file bytes. Canonical workspace selection rejects hidden or protected directory components and ancestors of the home directory.
+- Nested creates remain disabled. SDK 15.5 on the tested host exposes `RENAME_NOFOLLOW_ANY` but lacks `RENAME_RESOLVE_BENEATH`. Current XNU documents the latter for enforcing directory containment during rename, so its behavior remains unverified on this installation. Concurrent mount and path replacement stress tests remain pending. [Apple XNU rename documentation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2)
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
