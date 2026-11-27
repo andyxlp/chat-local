@@ -102,6 +102,7 @@ export async function openWorkspace(path, stateDirectory) {
   }
   return {
     canCreate: visibleName,
+    canonicalPath: root,
     id: createHash('sha256').update(JSON.stringify(rootArgs)).digest('hex'),
     async list(name, signal) {
       return decodeEntries(await run('list', name, '', signal)).sort((a, b) => a.name < b.name ? -1 : Number(a.name > b.name))

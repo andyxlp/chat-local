@@ -47,6 +47,9 @@ function initializeStore(db, onGrantRevoked) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS oauth_expiry ON oauth_records(expires);
     CREATE INDEX IF NOT EXISTS oauth_grant ON oauth_records(grant_id);
+    CREATE TABLE IF NOT EXISTS workspace_selection (
+      slot INTEGER PRIMARY KEY CHECK (slot = 1), path TEXT NOT NULL, workspace_id TEXT NOT NULL
+    ) STRICT;
   `)
   const invalidPayload = db.prepare(`
     SELECT 1 FROM oauth_records
@@ -86,6 +89,12 @@ function initializeStore(db, onGrantRevoked) {
   const remove = db.prepare('DELETE FROM oauth_records WHERE model = ? AND id = ?')
   const consume = db.prepare('UPDATE oauth_records SET consumed = ? WHERE model = ? AND id = ? AND consumed IS NULL AND expires > ?')
   const revoke = db.prepare("DELETE FROM oauth_records WHERE grant_id = ? OR (model = 'Grant' AND id = ?)")
+  const selectedWorkspace = db.prepare('SELECT path, workspace_id AS id FROM workspace_selection WHERE slot = 1')
+  const saveWorkspace = db.prepare(`
+    INSERT INTO workspace_selection (slot, path, workspace_id) VALUES (1, ?, ?)
+    ON CONFLICT(slot) DO UPDATE SET path = excluded.path, workspace_id = excluded.workspace_id
+  `)
+  const clearWorkspace = db.prepare('DELETE FROM workspace_selection WHERE slot = 1')
 
   class Adapter {
     constructor(model) { this.model = model }
@@ -139,6 +148,8 @@ function initializeStore(db, onGrantRevoked) {
   return {
     Adapter,
     activity,
+    workspaceSelection: () => selectedWorkspace.get(),
+    rememberWorkspace: workspace => workspace ? saveWorkspace.run(workspace.canonicalPath, workspace.id) : clearWorkspace.run(),
     listGrants: () => listBindings.all(now()).map(row => decode(row, 'WorkspaceGrant')),
     close: () => db.close(),
   }

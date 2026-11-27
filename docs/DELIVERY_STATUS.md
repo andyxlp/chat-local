@@ -336,6 +336,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S04/S06/R06/T03/T05/T06. The loopback fixture approves a pending OAuth request, pauses before the browser continues, and verifies HTTP 410 with no callback. It then rotates an existing grant's refresh token while Off, verifies `REMOTE_PAUSED` for its new access token, resumes Review, and reads with the same grant. `npm test` passed 33/33 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This test does not exercise tunnel shutdown or hosted retry. [Loopback test](../tests/local-alpha.test.mjs)
 - [Workspace write commit decision](adr/0002-workspace-write-commit.md) documents the active create/preview behavior and the concrete evidence needed to enable in-place replacement and nested creation. The mandatory write requirements remain open.
 
+### Remember explicit owner workspace selection
+
+- Partial F18/P20/S08/S20/R07/T08/T10/T22. The authenticated local workspace command now saves the canonical directory path and opaque identity in private SQLite state. Startup can restore that choice only when the selected directory still has the same identity. Access starts Off. An explicitly supplied startup workspace overrides the remembered choice for that run. `workspace --clear` forgets the choice and pauses access. Revocation remains a separate action.
+- The synthetic loopback test first lost the selection on restart. It now verifies same-directory recovery and read access with the original grant after the owner resumes, rejection of a replacement directory, restoration of the original directory, a temporary startup override, and durable clear. A direct CLI smoke test with `--remembered-workspace` confirmed fresh empty state, selection, restart, and `workspace --clear`. `npm test` passed 34/34 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The native picker remains open.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

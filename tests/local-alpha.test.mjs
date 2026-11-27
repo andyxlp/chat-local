@@ -122,6 +122,77 @@ test('fresh local service keeps remote disabled and control private', async t =>
   }
 })
 
+test('the owner-selected workspace survives restart with access off and requires the same directory identity', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-selection-')
+  const state = join(directory, 'state')
+  const workspace = join(directory, 'workspace')
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(workspace)
+  await writeFile(join(workspace, 'sample.txt'), 'remembered fixture')
+  const client = { client_id: 'remembered-fixture', redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' }
+  let service = await startLocalAlpha(state, { client })
+  const port = Number(service.mcpUrl.port)
+  t.after(async () => {
+    await service.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const socket = join(state, 'control.sock')
+  const ownerStatus = async () => {
+    const response = await control(socket, '/status', { headers: { authorization: service.controlAuthorization } })
+    assert.equal(response.status, 200)
+    return JSON.parse(response.body)
+  }
+  const ownerPost = (path, payload) => control(socket, path, {
+    method: 'POST', headers: { authorization: service.controlAuthorization },
+    body: JSON.stringify(payload),
+  })
+  const selected = await ownerPost('/workspace', { path: workspace })
+  assert.equal(selected.status, 204)
+  const approvedStatus = await ownerStatus()
+  assert.ok(approvedStatus.workspaceId)
+  assert.equal(approvedStatus.remoteEnabled, false)
+  assert.equal((await ownerPost('/mode', { mode: 'review' })).status, 204)
+  const authorization = await pairSyntheticClient({
+    mcpUrl: service.mcpUrl, clientId: client.client_id,
+    decide: async ({ id, code }) => {
+      assert.equal((await ownerPost('/approve', { id, code })).status, 204)
+      return true
+    },
+  })
+  const restart = async options => {
+    await service.close()
+    service = await startLocalAlpha(state, { client, port, ...options })
+  }
+  await restart()
+  assert.deepEqual(await ownerStatus(), approvedStatus)
+  assert.equal((await fetch(service.mcpUrl, { headers: { authorization } })).status, 403)
+  assert.equal((await ownerPost('/mode', { mode: 'review' })).status, 204)
+  const recovered = await connectHarness({ url: service.mcpUrl, authorization })
+  try {
+    const reading = await recovered.client.callTool({ name: 'read_file', arguments: { path: 'sample.txt' } })
+    assert.equal(reading.content[0].text, 'remembered fixture')
+  } finally {
+    await recovered.client.close()
+  }
+  const override = join(directory, 'override')
+  await mkdir(override)
+  await restart({ workspace: override })
+  assert.notEqual((await ownerStatus()).workspaceId, approvedStatus.workspaceId)
+  const moved = join(directory, 'moved-workspace')
+  await rename(workspace, moved)
+  await mkdir(workspace)
+  await restart()
+  assert.deepEqual(await ownerStatus(), { ...approvedStatus, workspaceId: null })
+  assert.equal((await ownerPost('/mode', { mode: 'review' })).status, 409)
+  await rm(workspace, { recursive: true })
+  await rename(moved, workspace)
+  await restart()
+  assert.deepEqual(await ownerStatus(), approvedStatus)
+  assert.equal((await ownerPost('/workspace', { path: null })).status, 204)
+  await restart()
+  assert.deepEqual(await ownerStatus(), { ...approvedStatus, workspaceId: null })
+})
+
 test('OAuth authorization waits for a matching local approval before issuing a code', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-alpha-')
   t.after(() => rm(directory, { recursive: true, force: true }))

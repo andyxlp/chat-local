@@ -6,7 +6,7 @@ import { requestControl } from './control.mjs'
 import { OAuthStateUnavailable } from '../core/auth/store.mjs'
 import { startLocalAlpha } from '../core/local-alpha.mjs'
 
-const usage = 'Usage: npm run alpha -- STATE_DIR WORKSPACE CLIENT_JSON [PORT]'
+const usage = 'Usage: npm run alpha -- STATE_DIR WORKSPACE|--remembered-workspace CLIENT_JSON [PORT]'
 const maxRegistrationBytes = 8192
 const [state, workspace, clientPath, portArg = '47382', extra] = process.argv.slice(2)
 if (!state || !workspace || !clientPath || !/^\d{1,5}$/.test(portArg) ||
@@ -46,7 +46,10 @@ async function readClient() {
 
 let service
 try {
-  service = await startLocalAlpha(state, { workspace, client: await readClient(), port: Number(portArg) })
+  service = await startLocalAlpha(state, {
+    workspace: workspace === '--remembered-workspace' ? undefined : workspace,
+    client: await readClient(), port: Number(portArg),
+  })
 } catch (error) {
   if (error.code === 'EADDRINUSE') {
     console.error('ChatLocal startup failed. The loopback port or control socket is in use.')
@@ -58,7 +61,7 @@ try {
   process.exit(1)
 }
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
-const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace ABSOLUTE_PATH, approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
+const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace ABSOLUTE_PATH|--clear, approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
 
 async function control(path, payload) {
   const result = await requestControl(join(state, 'control.sock'), service.controlAuthorization, path, payload)
@@ -78,7 +81,8 @@ try {
         console.log(JSON.stringify(preview, null, 2))
       } else if (command === 'clear-activity') console.log(await control('/activity/clear', {}))
       else if (command === 'workspace') {
-        console.log(await control('/workspace', { path: line.trim().slice('workspace'.length).trimStart() }))
+        const path = line.trim().slice('workspace'.length).trimStart()
+        console.log(await control('/workspace', { path: path === '--clear' ? null : path }))
       } else if (command === 'mode') console.log(await control('/mode', { mode: first }))
       else if (command === 'approve' || command === 'deny') {
         console.log(await control('/' + command, { id: first, code: second }))

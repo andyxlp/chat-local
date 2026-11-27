@@ -170,13 +170,14 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         const input = await body(request)
         if (request.url === '/workspace') {
           try {
-            if (typeof input.path !== 'string' || !isAbsolute(input.path)) {
+            if (input.path !== null && (typeof input.path !== 'string' || !isAbsolute(input.path))) {
               return json(response, 400, { error: 'INVALID_WORKSPACE' })
             }
-            const selected = await openWorkspace(input.path, stateDirectory)
+            const selected = input.path === null ? undefined : await openWorkspace(input.path, stateDirectory)
+            store.rememberWorkspace(selected)
             setMode('off')
             workspace = selected
-            state.workspaceId = selected.id
+            state.workspaceId = selected?.id ?? null
             store.activity.record('workspace_select', 'success')
             return response.writeHead(204).end()
           } catch {
@@ -302,6 +303,16 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     await listen(control, { path: socketPath })
     await chmod(socketPath, 0o600)
     store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'), cancelGrant)
+    if (!workspacePath) {
+      const remembered = store.workspaceSelection()
+      if (remembered) {
+        const selected = await openWorkspace(remembered.path, stateDirectory).catch(() => undefined)
+        if (selected?.id === remembered.id) {
+          workspace = selected
+          state.workspaceId = selected.id
+        }
+      }
+    }
     await listen(mcp, { port, host: '127.0.0.1' })
     resource = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`)
     if (client) issuer = createIssuer(resource, client, store.Adapter)
