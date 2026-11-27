@@ -1,0 +1,44 @@
+name: Verify loopback alpha
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pinned Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          architecture: arm64
+          package-manager-cache: false
+
+      - name: Record build environment
+        run: |
+          sw_vers
+          uname -m
+          xcrun --show-sdk-version
+          node --version
+
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-fund --no-audit
+
+      - name: Audit dependencies
+        run: npm audit --ignore-scripts --audit-level=high
+
+      - name: Run unit and integration tests
+        run: npm test
+
+      - name: Run owner smoke test
+        run: printf 'approve\n' | npm run alpha:demo

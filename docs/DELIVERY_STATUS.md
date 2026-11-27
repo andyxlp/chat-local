@@ -159,6 +159,12 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial P11/F24/S17/T15: owner-only activity includes the locally registered client ID for authenticated tool calls and matched pairing decisions. An explicit revocation records the client when its binding contains that label. Control-only events and older activity rows have no client label. The SQLite migration preserves older history.
 - The loopback tests verify client attribution for two locally registered clients, preserve redaction of secrets and workspace data, and verify that the shareable diagnostic preview still omits client IDs.
 
+### macOS CI for the loopback alpha
+
+- Added a pull-request and manually triggered workflow on GitHub's Apple Silicon `macos-26` runner. It uses read-only repository permissions, disables persisted checkout credentials and dependency caching, pins both action commits and the Node version, and runs a locked install, dependency audit, tests, and synthetic owner demo. No deployment step is configured. [GitHub-hosted runner reference](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)
+- Locally verified YAML structure and action inputs against the pinned files. A clean `npm ci --ignore-scripts --no-fund --no-audit` with workspace-local cache succeeded. `npm audit --ignore-scripts --audit-level=high` reported zero known vulnerabilities, `npm test` passed 17/17, the approval demo passed, and `git diff --check` passed.
+- Hosted GitHub Actions result is NOT RUN. Local results do not establish hosted runner compatibility, independent review, actual ChatGPT pairing, or a release gate pass.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
