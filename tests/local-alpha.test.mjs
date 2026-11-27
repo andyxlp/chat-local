@@ -104,6 +104,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const approve = pairCode => post('/approve', { id: pairing.id, code: pairCode })
   assert.equal((await approve('wrong')).status, 409)
   assert.equal((await approve(pairing.code)).status, 204)
+  assert.equal((await approve(pairing.code)).status, 409)
   response = await browser(interaction, continuation)
   assert.equal(response.status, 303)
   response = await browser(response.headers.get('location'))
@@ -200,9 +201,26 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await post('/mode', { mode: 'review' })).status, 204)
   assert.equal((await call('write_file', { path: 'review.txt', content: 'denied' })).structuredContent.code,
     'POLICY_DENIED')
+  const history = () => control(socket, '/activity', {
+    headers: { authorization: service.controlAuthorization },
+  })
+  assert.equal((await fetch(new URL('/activity', service.mcpUrl))).status, 404)
+  assert.equal((await control(socket, '/activity')).status, 401)
+  const beforeRestart = await history()
+  assert.equal(beforeRestart.status, 200)
+  const events = JSON.parse(beforeRestart.body).events
+  assert.ok(events.some(event => event.operation === 'read_file' && event.outcome === 'success'))
+  assert.ok(events.some(event => event.operation === 'write_file' && event.outcome === 'denied'))
+  assert.ok(events.some(event => event.operation === 'pairing_approve' && event.outcome === 'success'))
+  for (const secret of [tokens.access_token, tokens.refresh_token, pairing.code, 'sample.txt', workspace, 'local fixture']) {
+    assert.equal(beforeRestart.body.includes(secret), false)
+  }
   const port = Number(service.mcpUrl.port)
   await service.close()
   service = await startLocalAlpha(state, { ...config, port })
+  assert.deepEqual(JSON.parse((await history()).body).events, events)
+  assert.equal((await post('/activity/clear', {})).status, 204)
+  assert.deepEqual(JSON.parse((await history()).body).events, [])
   const bearer = { authorization: 'Bearer ' + tokens.access_token }
   assert.equal((await fetch(service.mcpUrl, { headers: bearer })).status, 403)
   assert.equal((await post('/mode', { mode: 'review' })).status, 204)
@@ -215,11 +233,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await call('list_directory', {})).structuredContent.code, 'FILE_UNAVAILABLE')
   await rm(workspace, { recursive: true, force: true })
   await rename(moved, workspace)
-  response = await token('refresh_token', { refresh_token: tokens.refresh_token })
-  assert.equal(response.status, 200, await response.clone().text())
-  const rotated = await response.json()
+  const concurrent = await Promise.all(Array.from({ length: 4 }, () =>
+    token('refresh_token', { refresh_token: tokens.refresh_token })))
+  assert.deepEqual(concurrent.map(result => result.status).sort(), [200, 400, 400, 400])
+  const rotated = await concurrent.find(result => result.ok).json()
   assert.notEqual(rotated.refresh_token, tokens.refresh_token)
-  assert.equal((await token('refresh_token', { refresh_token: tokens.refresh_token })).status, 400)
   assert.equal((await token('refresh_token', { refresh_token: rotated.refresh_token })).status, 400)
   assert.equal((await fetch(service.mcpUrl, { headers: bearer })).status, 401)
 })

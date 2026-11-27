@@ -1,6 +1,6 @@
 # Delivery status and decisions
 
-Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness and a working loopback development alpha for OAuth-authorized file reads, listing, search, metadata, creation, and edit previews. Full G1 verification, the native app, and the installer are pending. Product acceptance gates remain NOT RUN except for owner-deferred items.
+Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness and a working loopback development alpha for OAuth-authorized file reads, listing, search, metadata, creation, and edit previews, plus owner-only activity history. Full G1 verification, the native app, and the installer are pending. Product acceptance gates remain NOT RUN except for owner-deferred items.
 
 ## Engineering decisions (initial, confirm in Phase 0)
 | Decision | Rationale / status |
@@ -62,7 +62,13 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial F01–F08/T02/T08–T10/T17. Nested paths use descriptor-relative walks and root/parent identity checks. Creates remain limited to direct children with same-volume private staging. List scans at most 1,024 directory entries per directory. Recursive search caps depth at 20, scans at most 512 entries and reads at most 128 files. Read batches cap serialized item payload at 128 KiB. UTF-8 is the supported alpha encoding. Pagination offsets refer to the workspace observed on each call.
 - F03/F05 in-place commits remain blocked. The available macOS rename operations can publish to an absent name or swap names atomically. They provide no expected-inode or expected-content predicate. Separate hash validation followed by rename leaves a race with uncoordinated local writers. Matching hashes permit read-only previews and stale hashes produce `VERSION_CONFLICT`. [Apple XNU rename documentation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2)
 
-G1 remains open. Remaining evidence includes concurrent path and mount races, token expiry/concurrency cases, cancellation of in-flight work, audit history, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
+### Local activity and refresh evidence
+
+- `npm test` passed 11/11 on the Phase 1 environment above. `git diff --check` passed.
+- Partial F24/S17/T15: authenticated Unix controls and CLI show or clear local activity. The SQLite table records allowlisted operation names, outcome and timestamp. Tests cover private access, redaction, survival across restart, deletion, seven-day retention and a 1,000-event cap. Storage failures mark the in-process history as degraded. Diagnostic export preview and egress capture remain NOT RUN.
+- Partial T03/T05: a second approval for the same pending pairing is denied. Four simultaneous refreshes after restart produced one rotation and three rejections. The replay invalidated both the newly issued refresh token and the prior access token. This was a loopback fixture with one configured OAuth client.
+
+G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation of in-flight work, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.

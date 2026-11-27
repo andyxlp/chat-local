@@ -32,7 +32,7 @@ async function readClient() {
 
 const service = await startLocalAlpha(state, { workspace, client: await readClient(), port: Number(portArg) })
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
-const commands = 'Commands: status, grants, mode off|review|edit, approve REQUEST CODE, revoke GRANT, quit'
+const commands = 'Commands: status, grants, activity, clear-activity, mode off|review|edit, approve REQUEST CODE, revoke GRANT, quit'
 
 function control(path, payload) {
   return new Promise((resolve, reject) => {
@@ -60,7 +60,8 @@ try {
     const [command, first, second] = line.trim().split(/\s+/)
     if (command === 'quit') break
     try {
-      if (command === 'status' || command === 'grants') console.log(await control('/' + command))
+      if (['status', 'grants', 'activity'].includes(command)) console.log(await control('/' + command))
+      else if (command === 'clear-activity') console.log(await control('/activity/clear', {}))
       else if (command === 'mode') console.log(await control('/mode', { mode: first }))
       else if (command === 'approve') console.log(await control('/approve', { id: first, code: second }))
       else if (command === 'revoke') console.log(await control('/revoke', { grantId: first }))

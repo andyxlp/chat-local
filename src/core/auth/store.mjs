@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, openSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { openActivity } from '../audit/activity.mjs'
 
 const now = () => Math.floor(Date.now() / 1000)
 const digest = value => createHash('sha256').update(value).digest('hex')
@@ -16,6 +17,7 @@ export function openOAuthStore(path) {
     closeSync(file)
   }
   const db = new DatabaseSync(path, { timeout: 2000 })
+  let activity
   try {
     db.exec(`
       PRAGMA secure_delete = ON;
@@ -28,6 +30,7 @@ export function openOAuthStore(path) {
       CREATE INDEX IF NOT EXISTS oauth_expiry ON oauth_records(expires);
       CREATE INDEX IF NOT EXISTS oauth_grant ON oauth_records(grant_id);
     `)
+    activity = openActivity(db)
   } catch (error) {
     db.close()
     throw error
@@ -98,6 +101,7 @@ export function openOAuthStore(path) {
 
   return {
     Adapter,
+    activity,
     listGrants: () => listBindings.all(now()).map(row => JSON.parse(row.payload)),
     close: () => db.close(),
   }

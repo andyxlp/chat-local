@@ -72,6 +72,21 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
       return json(response, 401, { error: 'AUTH_REQUIRED' })
     }
     if (request.url === '/status' && request.method === 'GET') return json(response, 200, state)
+    if (request.url === '/activity' && request.method === 'GET') {
+      try {
+        return json(response, 200, store.activity.history())
+      } catch {
+        return json(response, 503, { error: 'ACTIVITY_UNAVAILABLE' })
+      }
+    }
+    if (request.url === '/activity/clear' && request.method === 'POST') {
+      try {
+        store.activity.clear()
+        return response.writeHead(204).end()
+      } catch {
+        return json(response, 503, { error: 'ACTIVITY_UNAVAILABLE' })
+      }
+    }
     if (request.url === '/grants' && request.method === 'GET') {
       try {
         return json(response, 200, store?.listGrants() ?? [])
@@ -85,15 +100,21 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         if (request.url === '/mode' && ['off', 'review', 'edit'].includes(input.mode) &&
             (input.mode === 'off' || (workspace && issuer))) {
           setMode(input.mode)
+          store.activity.record('mode_' + input.mode, 'success')
           return response.writeHead(204).end()
         }
-        if (request.url === '/approve' && state.remoteEnabled && issuer?.approve(input.id, input.code, {
-          workspaceId: workspace.id,
-          capabilities: state.mode === 'edit' ? ['read', 'write'] : ['read'],
-        })) return response.writeHead(204).end()
+        if (request.url === '/approve') {
+          const approved = state.remoteEnabled && issuer?.approve(input.id, input.code, {
+            workspaceId: workspace.id,
+            capabilities: state.mode === 'edit' ? ['read', 'write'] : ['read'],
+          })
+          store.activity.record('pairing_approve', approved ? 'success' : 'denied')
+          if (approved) return response.writeHead(204).end()
+        }
         if (request.url === '/revoke' && issuer && typeof input.grantId === 'string' &&
             /^[a-zA-Z0-9_-]{20,256}$/.test(input.grantId)) {
           await issuer.revoke(input.grantId)
+          store.activity.record('grant_revoke', 'success')
           pause.abort()
           pause = new AbortController()
           return response.writeHead(204).end()
@@ -136,7 +157,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         grant, state, workspaceId: workspace?.id, capability: 'read', now: Date.now(),
       })
       if (denial) return json(response, 403, { error: denial })
-      return await workspaceHandler(workspace, grant, state, pause.signal)(request, response)
+      return await workspaceHandler(workspace, grant, state, pause.signal, store.activity)(request, response)
     } catch {
       if (response.headersSent) return response.destroy()
       return json(response, 500, { error: failure })
@@ -151,12 +172,10 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   try {
     await listen(control, { path: socketPath })
     await chmod(socketPath, 0o600)
+    store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'))
     await listen(mcp, { port, host: '127.0.0.1' })
     resource = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`)
-    if (client) {
-      store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'))
-      issuer = createIssuer(resource, client, store.Adapter)
-    }
+    if (client) issuer = createIssuer(resource, client, store.Adapter)
   } catch (error) {
     await Promise.allSettled([close(control), close(mcp)])
     store?.close()
