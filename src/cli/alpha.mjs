@@ -42,7 +42,7 @@ try {
   process.exit(1)
 }
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
-const commands = 'Commands: status, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace ABSOLUTE_PATH, approve REQUEST CODE, revoke GRANT, quit'
+const commands = 'Commands: status, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace ABSOLUTE_PATH, approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
 
 function control(path, payload) {
   return new Promise((resolve, reject) => {
@@ -78,7 +78,9 @@ try {
       else if (command === 'workspace') {
         console.log(await control('/workspace', { path: line.trim().slice('workspace'.length).trimStart() }))
       } else if (command === 'mode') console.log(await control('/mode', { mode: first }))
-      else if (command === 'approve') console.log(await control('/approve', { id: first, code: second }))
+      else if (command === 'approve' || command === 'deny') {
+        console.log(await control('/' + command, { id: first, code: second }))
+      }
       else if (command === 'revoke') console.log(await control('/revoke', { grantId: first }))
       else console.log(commands)
     } catch {

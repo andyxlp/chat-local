@@ -68,7 +68,11 @@ export function createIssuer(resource, client, adapter) {
 
   return {
     handle,
-    clearPending: () => pending.clear(),
+    clearPending() {
+      for (const entry of pending.values()) {
+        if (entry.status === 'pending' || entry.status === 'approved') entry.status = 'canceled'
+      }
+    },
     async grantFor(authorization) {
       const match = /^Bearer ([a-zA-Z0-9_-]{20,256})$/.exec(authorization ?? '')
       if (!match) return undefined
@@ -80,11 +84,12 @@ export function createIssuer(resource, client, adapter) {
       return { ...grant, expiresAt: Math.min(grant.expiresAt, token.exp * 1000) }
     },
     revoke: id => workspaceGrants.revokeByGrantId(id),
-    approve(id, code, binding) {
+    decidePairing(id, code, binding) {
       const entry = activePairing(id)
-      if (!entry || entry.approved || typeof code !== 'string' || !/^[a-f0-9]{24}$/.test(code) ||
+      if (entry?.status !== 'pending' || typeof code !== 'string' || !/^[a-f0-9]{24}$/.test(code) ||
           !timingSafeEqual(Buffer.from(code), Buffer.from(entry.code))) return false
-      entry.approved = binding
+      entry.status = binding ? 'approved' : 'denied'
+      entry.binding = binding
       return true
     },
     async pair(request, response, id, json) {
@@ -99,10 +104,14 @@ export function createIssuer(resource, client, adapter) {
         return json(response, 404, { error: 'PAIRING_UNKNOWN' })
       }
       const entry = activePairing(id)
+      if (entry?.status === 'consumed' || entry?.status === 'canceled') {
+        return json(response, 410, { error: 'PAIRING_CLOSED' })
+      }
       if (request.method === 'GET') {
         for (const [key, value] of pending) if (value.expiry <= Date.now()) pending.delete(key)
         if (!entry && pending.size >= 32) return json(response, 429, { error: 'PAIRING_LIMIT' })
         const pairing = entry ?? {
+          status: 'pending',
           code: randomBytes(12).toString('hex'),
           expiry: Math.min(details.exp * 1000, Date.now() + pairingLifetime * 1000),
         }
@@ -110,6 +119,10 @@ export function createIssuer(resource, client, adapter) {
         const redirect = new URL(details.params.redirect_uri).origin
         if (request.headers.accept?.includes('text/html')) {
           const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+          const description = pairing.status === 'pending'
+            ? `<p>Request <code>${id}</code>. Pairing code <code>${pairing.code}</code>.</p>
+<p>Approve or deny the matching request locally, then continue here.</p>`
+            : `<p>The local owner ${pairing.status} this request.</p>`
           response.writeHead(200, {
             'Content-Type': 'text/html; charset=utf-8',
             'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -117,23 +130,27 @@ export function createIssuer(resource, client, adapter) {
             'X-Content-Type-Options': 'nosniff',
           }).end(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Pair ChatLocal</title>
 <h1>Pair ChatLocal</h1><p>Confirm you started this request for ${escape(redirect)}.</p>
-<p>Request <code>${id}</code>. Pairing code <code>${pairing.code}</code>.</p>
-<p>Approve the matching request locally, then continue here.</p>
+${description}
 <form method="post"><button>Continue</button></form></html>`)
           return
         }
+        if (pairing.status !== 'pending') return json(response, 200, { id, status: pairing.status })
         return json(response, 200, { id, code: pairing.code, clientId: details.params.client_id, redirect })
       }
       if (request.method !== 'POST' || request.headers.origin !== resource.origin) {
         return json(response, 403, { error: 'ORIGIN_DENIED' })
       }
-      if (!entry?.approved) return json(response, 409, { error: 'APPROVAL_REQUIRED' })
-      pending.delete(id)
+      if (!entry || !['approved', 'denied'].includes(entry.status)) {
+        return json(response, 409, { error: 'APPROVAL_REQUIRED' })
+      }
+      const denied = entry.status === 'denied'
+      entry.status = 'consumed'
+      if (denied) return provider.interactionFinished(request, response, { error: 'access_denied' })
       const grant = new provider.Grant({ accountId: owner, clientId: details.params.client_id })
       grant.addResourceScope(resource.href, scope)
       const grantId = await grant.save()
       await workspaceGrants.upsert(grantId, {
-        ...entry.approved, grantId, expiresAt: Date.now() + tokenLifetime * 1000,
+        ...entry.binding, grantId, expiresAt: Date.now() + tokenLifetime * 1000,
       }, tokenLifetime)
       return provider.interactionFinished(request, response, {
         login: { accountId: owner, remember: false },

@@ -147,7 +147,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         return json(response, 500, { error: 'AUTH_UNAVAILABLE' })
       }
     }
-    if (request.method === 'POST' && ['/mode', '/approve', '/revoke', '/workspace'].includes(request.url)) {
+    if (request.method === 'POST' && ['/mode', '/approve', '/deny', '/revoke', '/workspace'].includes(request.url)) {
       try {
         const input = await body(request)
         if (request.url === '/workspace') {
@@ -172,13 +172,15 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
           store.activity.record('mode_' + input.mode, 'success')
           return response.writeHead(204).end()
         }
-        if (request.url === '/approve') {
-          const approved = state.remoteEnabled && issuer?.approve(input.id, input.code, {
+        if (request.url === '/approve' || request.url === '/deny') {
+          const approve = request.url === '/approve'
+          const binding = approve && state.remoteEnabled ? {
             workspaceId: workspace.id,
             capabilities: state.mode === 'edit' ? ['read', 'write'] : ['read'],
-          })
-          store.activity.record('pairing_approve', approved ? 'success' : 'denied')
-          if (approved) return response.writeHead(204).end()
+          } : undefined
+          const decided = (!approve || binding) && issuer?.decidePairing(input.id, input.code, binding)
+          store.activity.record(approve ? 'pairing_approve' : 'pairing_deny', decided ? 'success' : 'denied')
+          if (decided) return response.writeHead(204).end()
         }
         if (request.url === '/revoke' && issuer && typeof input.grantId === 'string' &&
             /^[a-zA-Z0-9_-]{20,256}$/.test(input.grantId)) {

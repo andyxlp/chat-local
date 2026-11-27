@@ -1,7 +1,7 @@
 const retentionMs = 7 * 24 * 60 * 60 * 1000
 const capacity = 1000
 const operations = new Set([
-  'pairing_approve', 'grant_revoke', 'mode_off', 'mode_review', 'mode_edit', 'workspace_select', 'get_current_project',
+  'pairing_approve', 'pairing_deny', 'grant_revoke', 'mode_off', 'mode_review', 'mode_edit', 'workspace_select', 'get_current_project',
   'read_file', 'read_files', 'write_file', 'write_files', 'edit_file',
   'get_file_info', 'list_directory', 'search_files',
 ])

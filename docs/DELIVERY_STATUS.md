@@ -106,6 +106,12 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - `npm test` passed 12/12 and `git diff --check` passed.
 - Partial F03–F05/T17: `write_file` and `write_files` accept UTF-8 and BOM-marked UTF-16. UTF-8 without a BOM remains the default. An authenticated MCP test writes a copy of an edit preview in UTF-16BE and verifies the exact bytes and hash. Attempts to replace the new copy conflict. UTF-16 without a BOM is rejected, and batch preflight rejects encoded output over 256 KiB before writing any file in the batch. In-place edits remain unavailable.
 
+### Local pairing denial
+
+- `npm test` passed 12/12 and `git diff --check` passed.
+- Partial S04/T03: the owner can deny a matching request via the authenticated local console. The denial survives a pause/resume cycle. Later approval fails. Browser continuation returns OAuth `access_denied` to the registered redirect with the original state, without a code or stored grant. The pairing code is hidden once the decision is made. A subsequent, separately approved request still succeeds.
+- Pairing state is marked consumed before awaiting grant issuance or the denial redirect. Pause and workspace changes cancel open or approved pairings while retaining terminal decisions until expiry. The owner can make one decision per pairing.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

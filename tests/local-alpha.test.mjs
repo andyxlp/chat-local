@@ -116,15 +116,6 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     }
     return response
   }
-  let response = await browser('/auth?' + params)
-  assert.equal(response.status, 303, await response.clone().text())
-  const interaction = response.headers.get('location')
-  assert.match(interaction, /^\/pair\//)
-  response = await browser(interaction)
-  assert.equal(response.status, 200)
-  const pairing = await response.json()
-  const continuation = { method: 'POST', headers: { origin: service.mcpUrl.origin } }
-  assert.equal((await browser(interaction, continuation)).status, 409)
   const socket = join(state, 'control.sock')
   const post = (path, input) => control(socket, path, {
     method: 'POST',
@@ -132,6 +123,37 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     body: JSON.stringify(input),
   })
   assert.equal((await post('/mode', { mode: 'edit' })).status, 204)
+  const continuation = { method: 'POST', headers: { origin: service.mcpUrl.origin } }
+  const deniedParams = new URLSearchParams(params)
+  deniedParams.set('state', 'denied-state')
+  const deniedStart = await browser('/auth?' + deniedParams)
+  const deniedPath = deniedStart.headers.get('location')
+  const denied = await (await browser(deniedPath)).json()
+  assert.equal((await post('/deny', { id: denied.id, code: 'wrong' })).status, 409)
+  assert.equal((await post('/deny', { id: denied.id, code: denied.code })).status, 204)
+  assert.equal((await post('/mode', { mode: 'off' })).status, 204)
+  assert.equal((await post('/mode', { mode: 'edit' })).status, 204)
+  assert.equal((await post('/approve', { id: denied.id, code: denied.code })).status, 409)
+  assert.deepEqual(await (await browser(deniedPath)).json(), { id: denied.id, status: 'denied' })
+  const denial = await browser(deniedPath, continuation)
+  assert.equal(denial.status, 303)
+  const denialCallback = new URL((await browser(denial.headers.get('location'))).headers.get('location'))
+  assert.equal(denialCallback.origin + denialCallback.pathname, redirect)
+  assert.equal(denialCallback.searchParams.get('error'), 'access_denied')
+  assert.equal(denialCallback.searchParams.get('state'), 'denied-state')
+  assert.equal(denialCallback.searchParams.has('code'), false)
+  assert.equal((await post('/approve', { id: denied.id, code: denied.code })).status, 409)
+  const deniedGrants = await control(socket, '/grants', { headers: { authorization: service.controlAuthorization } })
+  assert.deepEqual(JSON.parse(deniedGrants.body), [])
+
+  let response = await browser('/auth?' + params)
+  assert.equal(response.status, 303, await response.clone().text())
+  const interaction = response.headers.get('location')
+  assert.match(interaction, /^\/pair\//)
+  response = await browser(interaction)
+  assert.equal(response.status, 200)
+  const pairing = await response.json()
+  assert.equal((await browser(interaction, continuation)).status, 409)
   const approve = pairCode => post('/approve', { id: pairing.id, code: pairCode })
   assert.equal((await approve('wrong')).status, 409)
   assert.equal((await approve(pairing.code)).status, 204)
