@@ -25,8 +25,10 @@ function visibleName(name) {
 
 function decodeEntries(buffer) {
   return buffer.toString().split('\n').filter(Boolean).map(line => {
-    const [name, kind, size, modified] = line.split('\t')
-    return { name, type: kind === 'd' ? 'directory' : 'file', size: Number(size), modified: Number(modified) }
+    const [name, kind, size, modified, sha256] = line.split('\t')
+    const entry = { name, type: kind === 'd' ? 'directory' : 'file', size: Number(size), modified: Number(modified) }
+    if (sha256) entry.sha256 = sha256
+    return entry
   }).filter(entry => visibleName(entry.name))
 }
 
@@ -67,7 +69,7 @@ export async function openWorkspace(path, stateDirectory) {
       child.on('error', reject)
       child.on('close', code => {
         if (code === 2 && action === 'create') reject(new WorkspaceConflict('File already exists'))
-        else if (code === 3) reject(new WorkspaceLimit('Directory scan limit reached'))
+        else if (code === 3) reject(new WorkspaceLimit('Workspace operation limit reached'))
         else if (code !== 0 || size > limit) reject(new Error('File unavailable'))
         else resolve(Buffer.concat(chunks))
       })
@@ -80,9 +82,9 @@ export async function openWorkspace(path, stateDirectory) {
     async list(name, signal) {
       return decodeEntries(await run('list', name, '', signal)).sort((a, b) => a.name < b.name ? -1 : Number(a.name > b.name))
     },
-    async info(name, signal) {
-      const [entry] = decodeEntries(await run('info', name, '', signal))
-      if (!entry) throw new Error('File unavailable')
+    async info(name, signal, includeHash = false) {
+      const [entry] = decodeEntries(await run(includeHash ? 'fingerprint' : 'info', name, '', signal))
+      if (!entry || (includeHash && !entry.sha256)) throw new Error('File unavailable')
       return entry
     },
     read: (name, signal) => run('read', name, '', signal),

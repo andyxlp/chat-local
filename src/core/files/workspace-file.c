@@ -1,3 +1,4 @@
+#include <CommonCrypto/CommonDigest.h>
 #include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -62,9 +63,10 @@ static int allowed_entry(const struct stat *st, dev_t device) {
         (S_ISDIR(st->st_mode) || (S_ISREG(st->st_mode) && st->st_nlink == 1));
 }
 
-static int print_entry(const char *name, const struct stat *st) {
-    return printf("%s\t%c\t%jd\t%jd\n", name, S_ISDIR(st->st_mode) ? 'd' : 'f',
-        (intmax_t)(S_ISDIR(st->st_mode) ? 0 : st->st_size), (intmax_t)st->st_mtimespec.tv_sec) < 0;
+static int print_entry(const char *name, const struct stat *st, const char *sha256) {
+    return printf("%s\t%c\t%jd\t%jd%s%s\n", name, S_ISDIR(st->st_mode) ? 'd' : 'f',
+        (intmax_t)(S_ISDIR(st->st_mode) ? 0 : st->st_size), (intmax_t)st->st_mtimespec.tv_sec,
+        sha256 ? "\t" : "", sha256 ? sha256 : "") < 0;
 }
 
 static int list_entries(int dir, dev_t device) {
@@ -91,7 +93,7 @@ static int list_entries(int dir, dev_t device) {
         if (!safe_name(entry->d_name)) continue;
         struct stat st;
         if (!fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) &&
-            allowed_entry(&st, device) && print_entry(entry->d_name, &st)) {
+            allowed_entry(&st, device) && print_entry(entry->d_name, &st, NULL)) {
             result = 1;
             break;
         }
@@ -164,20 +166,21 @@ int main(int argc, char **argv) {
         if (fstatat(dir, name, &entry, AT_SYMLINK_NOFOLLOW) ||
             !allowed_entry(&entry, approved.st_dev) || !same_root(rootfd, root, &approved) ||
             !same_directory(rootfd, parent_path, approved.st_dev, dir)) return 1;
-        return print_entry(name, &entry);
+        return print_entry(name, &entry, NULL);
     }
     unsigned char buffer[LIMIT + 1];
-    if (!strcmp(action, "read")) {
+    int fingerprint = !strcmp(action, "fingerprint");
+    if (fingerprint || !strcmp(action, "read")) {
         struct stat listed, before, after;
         if (fstatat(dir, name, &listed, AT_SYMLINK_NOFOLLOW) ||
             !S_ISREG(listed.st_mode) || !allowed_entry(&listed, approved.st_dev)) return 1;
         int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0 || fstat(fd, &before) || !S_ISREG(before.st_mode) ||
-            before.st_ino != listed.st_ino || before.st_dev != listed.st_dev ||
-            before.st_nlink != 1 || before.st_size > LIMIT) return 1;
+            before.st_ino != listed.st_ino || before.st_dev != listed.st_dev || before.st_nlink != 1) return 1;
+        if (before.st_size > LIMIT) return fingerprint ? 3 : 1;
         ssize_t size = read_bounded(fd, buffer);
         if (size < 0 || fstat(fd, &after) || after.st_nlink != 1 ||
-            before.st_size != after.st_size ||
+            before.st_size != after.st_size || size != after.st_size ||
             before.st_mtimespec.tv_sec != after.st_mtimespec.tv_sec ||
             before.st_mtimespec.tv_nsec != after.st_mtimespec.tv_nsec ||
             before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec ||
@@ -186,7 +189,17 @@ int main(int argc, char **argv) {
             after.st_ino != listed.st_ino || after.st_dev != listed.st_dev || listed.st_nlink != 1 ||
             !same_root(rootfd, root, &approved) ||
             !same_directory(rootfd, parent_path, approved.st_dev, dir)) return 1;
-        return write_all(STDOUT_FILENO, buffer, (size_t)size) != 0;
+        if (!fingerprint) return write_all(STDOUT_FILENO, buffer, (size_t)size) != 0;
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+        if (!CC_SHA256(buffer, (CC_LONG)size, digest)) return 1;
+        const char hex[] = "0123456789abcdef";
+        char sha256[sizeof(digest) * 2 + 1];
+        for (size_t i = 0; i < sizeof(digest); i++) {
+            sha256[i * 2] = hex[digest[i] >> 4];
+            sha256[i * 2 + 1] = hex[digest[i] & 15];
+        }
+        sha256[sizeof(sha256) - 1] = '\0';
+        return print_entry(name, &after, sha256);
     }
     if (!create) return 1;
     ssize_t size = read_bounded(STDIN_FILENO, buffer);

@@ -384,6 +384,22 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(mixedEdit.content[0].text, 'first\r\nnext\nlast\nthird')
 
   assert.equal((await call('get_file_info', { path: 'notes' })).structuredContent.type, 'directory')
+  const plainInfo = (await call('get_file_info', { path: 'notes/binary.dat' })).structuredContent
+  assert.equal(plainInfo.sha256, undefined)
+  assert.equal(plainInfo.size, binary.length)
+  const binaryInfo = await call('get_file_info', { path: 'notes/binary.dat', include_sha256: true })
+  assert.deepEqual(binaryInfo.structuredContent, {
+    ...plainInfo, sha256: createHash('sha256').update(binary).digest('hex'),
+  })
+  const oversizedFile = Buffer.alloc(256 * 1024 + 1)
+  await writeFile(join(workspace, 'notes', 'large.dat'), oversizedFile)
+  assert.equal((await call('get_file_info', { path: 'notes/large.dat' })).structuredContent.size, oversizedFile.length)
+  assert.equal((await call('get_file_info', { path: 'notes/large.dat', include_sha256: true }))
+    .structuredContent.code, 'LIMIT_EXCEEDED')
+  for (const path of ['notes', 'link.txt', 'hardlink.txt', 'notes/credentials.txt', 'notes/pipe.txt']) {
+    assert.equal((await call('get_file_info', { path, include_sha256: true })).structuredContent.code,
+      'FILE_UNAVAILABLE')
+  }
   assert.equal((await call('get_file_info', { path: 'notes/credentials.txt' })).isError, true)
   assert.equal((await call('read_file', { path: 'notes/pipe.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
   assert.equal((await call('get_file_info', { path: 'notes/pipe.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
