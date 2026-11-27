@@ -5,6 +5,26 @@ const pairingLifetime = 180
 const owner = 'local-owner'
 const scope = 'workspace'
 
+function renderPairing(response, pairing, status = 200) {
+  const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  const context = pairing.context
+  const heading = status === 409 ? 'Waiting for local approval' : 'Pair ChatLocal'
+  const description = pairing.status === 'pending'
+    ? `<p>Request <code>${context.id}</code>. Pairing code <code>${pairing.code}</code>.</p>
+<p>Approve or deny the matching request locally, then continue here.</p>`
+    : `<p>The local owner ${pairing.status} this request.</p>`
+  return response.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  }).end(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Pair ChatLocal</title>
+<h1>${heading}</h1><p>Confirm you started this request for ${escape(context.redirectOrigin)}.</p>
+<p>Local client registration <code>${escape(context.clientId)}</code>. Scope <code>${escape(context.scope)}</code>.</p>
+${description}
+<form method="post"><button>Continue</button></form></html>`)
+}
+
 export function createIssuer(resource, registration, adapter) {
   const clients = Array.isArray(registration) ? registration : [registration]
   if (!clients.length || clients.length > 8) throw new Error('Register between one and eight OAuth clients')
@@ -127,6 +147,7 @@ export function createIssuer(resource, registration, adapter) {
         return json(response, 404, { error: 'PAIRING_UNKNOWN' })
       }
       const entry = activePairing(id)
+      const wantsHtml = request.headers.accept?.includes('text/html')
       if (entry?.status === 'consumed' || entry?.status === 'canceled') {
         return json(response, 410, { error: 'PAIRING_CLOSED' })
       }
@@ -144,24 +165,7 @@ export function createIssuer(resource, registration, adapter) {
         }
         pending.set(id, pairing)
         const redirect = pairing.context.redirectOrigin
-        if (request.headers.accept?.includes('text/html')) {
-          const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-          const description = pairing.status === 'pending'
-            ? `<p>Request <code>${id}</code>. Pairing code <code>${pairing.code}</code>.</p>
-<p>Approve or deny the matching request locally, then continue here.</p>`
-            : `<p>The local owner ${pairing.status} this request.</p>`
-          response.writeHead(200, {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; form-action 'self'",
-            'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
-            'X-Content-Type-Options': 'nosniff',
-          }).end(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Pair ChatLocal</title>
-<h1>Pair ChatLocal</h1><p>Confirm you started this request for ${escape(redirect)}.</p>
-<p>Local client registration <code>${escape(pairing.context.clientId)}</code>.</p>
-${description}
-<form method="post"><button>Continue</button></form></html>`)
-          return
-        }
+        if (wantsHtml) return renderPairing(response, pairing)
         if (pairing.status !== 'pending') return json(response, 200, { id, status: pairing.status })
         return json(response, 200, { id, code: pairing.code, clientId: pairing.context.clientId, redirect })
       }
@@ -169,6 +173,7 @@ ${description}
         return json(response, 403, { error: 'ORIGIN_DENIED' })
       }
       if (!entry || !['approved', 'denied'].includes(entry.status)) {
+        if (wantsHtml && entry?.status === 'pending') return renderPairing(response, entry, 409)
         return json(response, 409, { error: 'APPROVAL_REQUIRED' })
       }
       const denied = entry.status === 'denied'

@@ -144,10 +144,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   await writeFile(join(workspace, '.env'), 'SYNTHETIC=true')
   const redirect = 'https://example.invalid/callback'
   const secondRedirect = 'https://example.invalid/second-callback'
+  const secondClientId = 'second-client<&>'
   const secondSecret = 'synthetic-confidential-client-secret'
   const config = { workspace, client: [
     { client_id: 'fixture-client', redirect_uris: [redirect], token_endpoint_auth_method: 'none' },
-    { client_id: 'second-client', redirect_uris: [secondRedirect],
+    { client_id: secondClientId, redirect_uris: [secondRedirect],
       token_endpoint_auth_method: 'client_secret_basic', client_secret: secondSecret },
   ] }
   let service = await startLocalAlpha(state, config)
@@ -252,10 +253,34 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(response.status, 200)
   const pairing = await response.json()
   assert.equal((await browser(interaction, continuation)).status, 409)
+  const html = { accept: 'text/html' }
+  const premature = await browser(interaction, {
+    method: 'POST', headers: { ...html, origin: service.mcpUrl.origin },
+  })
+  assert.equal(premature.status, 409)
+  assert.match(premature.headers.get('content-type'), /^text\/html/)
+  assert.equal(premature.headers.get('cache-control'), 'no-store')
+  assert.equal(premature.headers.get('referrer-policy'), 'no-referrer')
+  assert.match(premature.headers.get('content-security-policy'), /frame-ancestors 'none'.*form-action 'self'/)
+  const waitingPage = await premature.text()
+  assert.match(waitingPage, /Waiting for local approval/)
+  assert.match(waitingPage, /Scope <code>workspace<\/code>/)
+  assert.ok(waitingPage.includes(pairing.code))
+  assert.equal(waitingPage.includes(redirect), false)
   const approve = pairCode => post('/approve', { id: pairing.id, code: pairCode })
   assert.equal((await approve('wrong')).status, 409)
   assert.equal((await approve(pairing.code)).status, 204)
   assert.equal((await approve(pairing.code)).status, 409)
+  const approvedPage = await browser(interaction, { headers: html })
+  assert.equal(approvedPage.status, 200)
+  const approvedHtml = await approvedPage.text()
+  assert.match(approvedHtml, /The local owner approved this request/)
+  assert.equal(approvedHtml.includes(pairing.code), false)
+  for (const origin of ['https://example.invalid', undefined]) {
+    const crossOrigin = await browser(interaction, { method: 'POST', headers: { ...html, ...(origin && { origin }) } })
+    assert.equal(crossOrigin.status, 403)
+    assert.equal(crossOrigin.headers.get('location'), null)
+  }
   response = await browser(interaction, continuation)
   assert.equal(response.status, 303)
   response = await browser(response.headers.get('location'))
@@ -695,13 +720,16 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const renewedBearer = { authorization: 'Bearer ' + refreshed.access_token }
   assert.equal((await fetch(service.mcpUrl, { headers: renewedBearer })).status, 405)
   const secondClientParams = new URLSearchParams(params)
-  secondClientParams.set('client_id', 'second-client')
+  secondClientParams.set('client_id', secondClientId)
   secondClientParams.set('redirect_uri', secondRedirect)
   secondClientParams.set('state', 'second-client-state')
   const otherStart = await browser('/auth?' + secondClientParams)
   const otherPath = otherStart.headers.get('location')
   const otherPairing = await (await browser(otherPath)).json()
-  assert.equal(otherPairing.clientId, 'second-client')
+  assert.equal(otherPairing.clientId, secondClientId)
+  const otherHtml = await (await browser(otherPath, { headers: html })).text()
+  assert.match(otherHtml, /second-client&lt;&amp;&gt;/)
+  assert.equal(otherHtml.includes(secondClientId), false)
   assert.equal((await browser(otherPath, continuation)).status, 409)
   assert.equal((await post('/approve', { id: otherPairing.id, code: otherPairing.code })).status, 204)
   const otherContinue = await browser(otherPath, continuation)
@@ -710,7 +738,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const otherCode = otherCallback.searchParams.get('code')
   assert.ok(otherCode)
   const exchangeOther = secret => fetch(new URL('/token', service.mcpUrl), {
-    method: 'POST', headers: { authorization: 'Basic ' + Buffer.from('second-client:' + secret).toString('base64') },
+    method: 'POST', headers: { authorization: 'Basic ' + Buffer.from(secondClientId + ':' + secret).toString('base64') },
     body: new URLSearchParams({
       grant_type: 'authorization_code', code: otherCode, redirect_uri: secondRedirect,
       resource: service.mcpUrl.href, code_verifier: verifier,
@@ -724,7 +752,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(otherTokens.status, 200)
   const otherBearer = { authorization: 'Bearer ' + (await otherTokens.json()).access_token }
   const granted = await control(socket, '/grants', { headers: { authorization: service.controlAuthorization } })
-  assert.deepEqual(JSON.parse(granted.body).map(grant => grant.clientId).sort(), ['fixture-client', 'second-client'])
+  assert.deepEqual(JSON.parse(granted.body).map(grant => grant.clientId).sort(), ['fixture-client', secondClientId])
   const pending = await Promise.all(Array.from({ length: 4 }, () =>
     startIncompleteUpload(service.mcpUrl, renewedBearer)))
   try {
@@ -766,13 +794,13 @@ test('OAuth authorization waits for a matching local approval before issuing a c
 
   const otherEvents = JSON.parse((await history()).body).events
   assert.ok(otherEvents.some(event => event.operation === 'read_file' && event.outcome === 'success' &&
-    event.clientId === 'second-client'))
-  assert.equal((await diagnostics()).body.includes('second-client'), false)
-  const otherGrant = JSON.parse(granted.body).find(grant => grant.clientId === 'second-client')
+    event.clientId === secondClientId))
+  assert.equal((await diagnostics()).body.includes(secondClientId), false)
+  const otherGrant = JSON.parse(granted.body).find(grant => grant.clientId === secondClientId)
   await cancelActiveSearch(otherBearer.authorization, () => post('/revoke', { grantId: otherGrant.grantId }))
   assert.equal((await fetch(service.mcpUrl, { headers: otherBearer })).status, 401)
   assert.ok(JSON.parse((await history()).body).events.some(event => event.operation === 'search_files' &&
-    event.outcome === 'failed' && event.clientId === 'second-client'))
+    event.outcome === 'failed' && event.clientId === secondClientId))
 
   const issueFixtureCode = async () => {
     const start = await browser('/auth?' + params)

@@ -266,6 +266,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S08/S16/R06/T08/T22. The daemon assigns a random staging name for each create. If a signal terminates the helper and the daemon is still running, it attempts a bounded native cleanup of that exact name. Cleanup requires the pinned owner-private state directory and an owner-only, regular, single-link file. It does not scan the directory or act on caller-supplied paths.
 - The native fixture killed a helper after staging and verified that the cleanup operation removed its file, preserved another similarly named file, and rejected a symlink. `npm test` passed 29/29 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Simultaneous loss of the daemon and helper, power interruption, or an unavailable state directory can still leave private staging bytes.
 
+### Browser pairing feedback and origin checks
+
+- Partial S04/S07/P06/T03/T07. If the browser submits Continue while approval is pending, the loopback endpoint returns HTTP 409 with a waiting page, the requested scope, and local approval instructions. A caller asking for JSON still gets `APPROVAL_REQUIRED`. Pairing pages set a no-store policy, suppress referrers, restrict form submission to the current origin, and disallow framing and base URLs.
+- The loopback HTTP fixture first received JSON for the early browser submission. It now verifies the waiting page, hidden pairing code after approval, escaped display of a client ID containing HTML metacharacters, and rejection of missing or cross-origin POSTs even after local approval. The same-origin flow still issues a code. `npm test` passed 29/29 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Native browser and hosted connector walkthroughs remain open.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
