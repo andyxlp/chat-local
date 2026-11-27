@@ -130,6 +130,29 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   })
   assert.equal((await post('/mode', { mode: 'edit' })).status, 204)
   const continuation = { method: 'POST', headers: { origin: service.mcpUrl.origin } }
+  const metadataResponse = await browser('/.well-known/oauth-authorization-server')
+  assert.equal(metadataResponse.status, 200)
+  const metadata = await metadataResponse.json()
+  assert.equal(metadata.issuer, service.mcpUrl.origin)
+  assert.ok(metadata.code_challenge_methods_supported.includes('S256'))
+  assert.equal(metadata.authorization_response_iss_parameter_supported, true)
+  const protectedResource = await (await browser('/.well-known/oauth-protected-resource/mcp')).json()
+  assert.equal(protectedResource.resource, service.mcpUrl.href)
+  assert.deepEqual(protectedResource.authorization_servers, [metadata.issuer])
+
+  const badRedirect = new URLSearchParams(params)
+  badRedirect.set('redirect_uri', redirect + '/unregistered')
+  const redirectRejection = await browser('/auth?' + badRedirect)
+  assert.equal(redirectRejection.status, 400)
+  assert.equal(redirectRejection.headers.get('location'), null)
+
+  const missingResource = new URLSearchParams(params)
+  missingResource.delete('resource')
+  const resourceRejection = await browser('/auth?' + missingResource)
+  const resourceError = new URL(resourceRejection.headers.get('location'))
+  assert.equal(resourceError.origin + resourceError.pathname, redirect)
+  assert.equal(resourceError.searchParams.get('error'), 'invalid_target')
+
   const deniedParams = new URLSearchParams(params)
   deniedParams.set('state', 'denied-state')
   const deniedStart = await browser('/auth?' + deniedParams)
@@ -148,6 +171,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(denialCallback.searchParams.get('error'), 'access_denied')
   assert.equal(denialCallback.searchParams.get('state'), 'denied-state')
   assert.equal(denialCallback.searchParams.has('code'), false)
+  assert.equal(denialCallback.searchParams.get('iss'), metadata.issuer)
   assert.equal((await post('/approve', { id: denied.id, code: denied.code })).status, 409)
   const deniedGrants = await control(socket, '/grants', { headers: { authorization: service.controlAuthorization } })
   assert.deepEqual(JSON.parse(deniedGrants.body), [])
@@ -171,13 +195,14 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const callback = new URL(response.headers.get('location'))
   assert.equal(callback.origin + callback.pathname, redirect)
   assert.equal(callback.searchParams.get('state'), 'fixture-state')
+  assert.equal(callback.searchParams.get('iss'), metadata.issuer)
   const code = callback.searchParams.get('code')
   assert.ok(code)
-  const token = async (grant, fields) => fetch(new URL('/token', service.mcpUrl), {
-    method: 'POST', body: new URLSearchParams({
-      client_id: 'fixture-client', resource: service.mcpUrl.href, grant_type: grant, ...fields,
-    }),
-  })
+  const token = async (grant, fields, requestedResource = service.mcpUrl.href) => {
+    const body = new URLSearchParams({ client_id: 'fixture-client', grant_type: grant, ...fields })
+    if (requestedResource !== null) body.append('resource', requestedResource)
+    return fetch(new URL('/token', service.mcpUrl), { method: 'POST', body })
+  }
   assert.equal((await token('authorization_code', {
     code, code_verifier: 'x'.repeat(48), redirect_uri: redirect,
   })).status, 400)
@@ -438,6 +463,13 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     expiring.queued.destroy()
   }
 
+  for (const requestedResource of [null, 'https://example.invalid/other-mcp']) {
+    const rejected = await token('refresh_token', { refresh_token: tokens.refresh_token }, requestedResource)
+    assert.equal(rejected.status, 400)
+    const error = await rejected.json()
+    assert.equal(error.error, 'invalid_target')
+    assert.equal('access_token' in error, false)
+  }
   const renewed = await token('refresh_token', { refresh_token: tokens.refresh_token })
   assert.equal(renewed.status, 200)
   const refreshed = await renewed.json()
@@ -458,4 +490,21 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     queued.destroy()
   }
   assert.equal((await fetch(service.mcpUrl, { headers: renewedBearer })).status, 401)
+
+  // Use a fresh code for the malformed exchange. It must never produce a token.
+  const secondStart = await browser('/auth?' + params)
+  const secondPath = secondStart.headers.get('location')
+  const secondPairing = await (await browser(secondPath)).json()
+  assert.equal((await post('/approve', { id: secondPairing.id, code: secondPairing.code })).status, 204)
+  const secondResult = await browser(secondPath, continuation)
+  const secondCallback = new URL((await browser(secondResult.headers.get('location'))).headers.get('location'))
+  const secondCode = secondCallback.searchParams.get('code')
+  assert.ok(secondCode)
+  const missingExchange = await token('authorization_code', {
+    code: secondCode, code_verifier: verifier, redirect_uri: redirect,
+  }, null)
+  assert.equal(missingExchange.status, 400)
+  const missingError = await missingExchange.json()
+  assert.equal(missingError.error, 'invalid_target')
+  assert.equal('access_token' in missingError, false)
 })

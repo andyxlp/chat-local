@@ -28,8 +28,13 @@ export function createIssuer(resource, client, adapter) {
       userinfo: { enabled: false },
       resourceIndicators: {
         enabled: true,
-        getResourceServerInfo(_ctx, indicator) {
-          if (indicator !== resource.href) throw new errors.InvalidTarget('Unexpected resource')
+        defaultResource() {
+          throw new errors.InvalidTarget('Exactly one resource indicator is required')
+        },
+        getResourceServerInfo(ctx, indicator) {
+          if (indicator !== resource.href || ctx.oidc.params.resource !== resource.href) {
+            throw new errors.InvalidTarget('Unexpected resource indicator')
+          }
           return { scope, audience: resource.href, accessTokenFormat: 'opaque', accessTokenTTL: 900 }
         },
       },
