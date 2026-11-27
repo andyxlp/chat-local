@@ -316,6 +316,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S03/S16/S17/T01/T04/T14. The CLI reads at most 8,193 bytes from its opened owner-private registration file to enforce the 8,192-byte limit on actual input. It rejects size or timestamp changes during the read and decodes the bytes as strict UTF-8 before parsing JSON. Error output remains redacted.
 - The regression first let an invalid byte through by substituting a Unicode replacement character. The CLI now rejects the file before initializing the OAuth database or binding a listener. `npm test` passed 32/32 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The test covers malformed encoding at startup. Concurrent configuration changes were not stress-tested.
 
+### Validate the database and SQLite sidecars at open
+
+- Partial S05/S08/S16/T05/T08. The shared state opener checks SQLite journal, WAL, and shared-memory paths before opening and after opening. Existing entries must be owner-only, regular, single-link files. It checks that the main database device and inode agree before and after SQLite opens it. Existing database files are inspected without opening an extra file descriptor that could interfere with SQLite's locks.
+- The synthetic store test first accepted an untrusted sidecar. The test now verifies rejection and preservation of symlinks at each reserved sidecar path and of a group-readable sidecar. It verifies that the unrelated target retains its bytes and that the store opens when the fixture is repaired. `npm test` passed 33/33 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Identity checks cover the observed startup snapshots. A same-user swap and restoration entirely within the SQLite open call remains outside that guarantee.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
@@ -28,6 +28,31 @@ test('OAuth adapter persists atomic consumption and family revocation across res
   } finally {
     store.close()
   }
+})
+
+test('database startup preserves and rejects untrusted SQLite sidecars', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-sidecars-')
+  t.after(() => rm(directory, { force: true, recursive: true }))
+  const path = join(directory, 'oauth.sqlite')
+  openOAuthStore(path).close()
+  const kept = join(directory, 'unrelated.txt')
+  await writeFile(kept, 'synthetic unrelated bytes', { mode: 0o600 })
+  const rejectOpen = () => assert.throws(() => openOAuthStore(path).close(), OAuthStateUnavailable)
+  for (const suffix of ['-shm', '-wal', '-journal']) {
+    const sidecar = path + suffix
+    await symlink(kept, sidecar)
+    rejectOpen()
+    assert.equal((await lstat(sidecar)).isSymbolicLink(), true)
+    assert.equal(await readFile(kept, 'utf8'), 'synthetic unrelated bytes')
+    await rm(sidecar)
+  }
+  const sidecar = path + '-shm'
+  await writeFile(sidecar, 'synthetic sidecar bytes', { mode: 0o644 })
+  await chmod(sidecar, 0o644)
+  rejectOpen()
+  assert.equal(await readFile(sidecar, 'utf8'), 'synthetic sidecar bytes')
+  await rm(sidecar)
+  openOAuthStore(path).close()
 })
 
 test('opening an older store removes duplicate plaintext credentials and preserves lookup', async t => {
