@@ -28,13 +28,23 @@ Handoff baseline: 2026-11-26. This repository contains a product/engineering spe
 | Phase | Status | Evidence |
 |---|---|---|
 | Specification/handoff | COMPLETE (documentation only) | README, AGENTS, linked docs and reference snapshot |
-| 0 Discovery/baseline | NOT STARTED | — |
+| 0 Discovery/baseline | PASS (G0, synthetic scope) | See evidence below |
 | 1 Secure foundation | NOT STARTED | — |
 | 2 Execution/parity | NOT STARTED | — |
 | 3 Connectivity | NOT STARTED | — |
 | 4 Desktop | NOT STARTED | — |
 | 5 Interop/enhancements | NOT STARTED | — |
 | 6 Validation/release | NOT STARTED | — |
+
+## Phase 0 evidence
+
+2026-11-27 · branch `feature/chatlocal-v1` · baseline `852f02a` · Apple Silicon macOS 26.5.2 build 25F84 · Node 26.13.1 / npm 11.20.0.
+
+- Node archive verified against the official SHA256 listing. The global npm cache could not be written in this workspace. Installation succeeded with `npm install --cache .local/npm-cache --ignore-scripts`. The lockfile records exact packages and integrity.
+- `npm test` passed 4/4. The tests cover SDK list/call, stateless 2025-11-25 initialize/call, fixture authorization and local route boundaries, and clock/tunnel test doubles. This is partial T18 evidence; the product acceptance test remains NOT RUN.
+- `npm run benchmark` completed five harness listener starts (0.37–4.94 ms) and fixture reads (1.56–5.93 ms). Final process RSS was 125,960,192 bytes with both SDK client and server loaded. T27 remains NOT RUN; measure the daemon and native app separately before optimizing.
+- `npm audit --ignore-scripts` reported zero known vulnerabilities for the locked dependency set at test time. Independent review remains NOT RUN.
+- See [runtime and trust boundaries](adr/0001-local-harness-and-trust-boundaries.md) and the [F01–F30 inventory](adr/phase-0-parity-baseline.md). ChatGPT is the sole v1 client; T24/T25 are deferred. The local Tailscale CLI failed to load preferences. Real tunnel testing requires the security gate and owner approval; T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.

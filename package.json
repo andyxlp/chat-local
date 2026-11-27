@@ -2,9 +2,18 @@
   "name": "chatlocal",
   "version": "0.0.0",
   "private": true,
-  "description": "ChatLocal engineering specification (pre-implementation; not runnable)",
+  "description": "ChatLocal local development harness",
   "license": "MIT",
+  "type": "module",
   "files": [],
-  "scripts": {},
-  "engines": {}
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "benchmark": "node scripts/benchmark.mjs"
+  },
+  "engines": { "node": "26.13.1" },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0"
+  }
 }

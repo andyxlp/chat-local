@@ -14,18 +14,18 @@ Status: all NOT RUN. Mandatory gates are release blockers. A test skipped/unavai
 | A08 | No tested SSRF/DNS rebind/private network bypass or indirect Git execution; no unsafe compatibility exceptions | T12 T13 | NOT RUN |
 | A09 | Request and resource abuse bounded, audit/diagnostics sanitized, no hidden upstream calls/telemetry/downloads | T14–T16 T29 | NOT RUN |
 | A10 | Every mandatory F01–F28 feature implemented with tests; F29/F30 staged only according to explicit scope and documented results | T17 T18 | NOT RUN |
-| A11 | Stable user-controlled public HTTPS endpoint; no URL changes on normal restart/pause/recovery; both intended stable provider adapters tested or owner-approved documented exception | T19 T20 | NOT RUN |
+| A11 | Stable user-controlled public HTTPS endpoint; no URL changes on normal restart/pause/recovery; one stable provider tested in v1 (second adapter deferred by owner) | T19 T20 | NOT RUN |
 | A12 | Local, tunnel, reachability, auth and client activity distinguished; failure visible within 60s and controlled recovery within 120s excluding documented provider/network/sleep constraints | T19–T22 | NOT RUN |
 | A13 | 8-hour and 24-hour real-device soak incl 3h idle, refresh, network/wake/restart; same connector where provider supports, no duplicate mutations, no stale green or uncontrolled memory growth | T21 T22 | NOT RUN |
 | A14 | ChatGPT actual custom remote connector tested on owner's available account/interface with read/write, approvals, revoke, refresh and reconnect | T23 | NOT RUN |
-| A15 | Claude actual custom remote connector tested with equivalent workflow | T24 | NOT RUN |
-| A16 | Gemini actual requested web custom remote connector tested; if unsupported, blocked and owner must explicitly decide alternative scope (API/CLI is not web parity) | T25 | NOT RUN |
+| A15 | Claude actual custom remote connector tested with equivalent workflow | T24 | DEFERRED BY OWNER |
+| A16 | Gemini actual requested web custom remote connector tested; if unsupported, blocked and owner must explicitly decide alternative scope (API/CLI is not web parity) | T25 | DEFERRED BY OWNER |
 | A17 | Native menu bar, background operation, start/pause/resume/quit, opt-in login, owned shutdown, no unrelated process/config changes | T26 | NOT RUN |
 | A18 | Actual macOS idle core RSS <80 MB and app+core <120 MB (p95), mean idle CPU <1% one core, median cold dashboard ready <3s; tunnel and packaging size separately measured; misses disclosed and owner-approved before release | T27 | NOT RUN |
 | A19 | Owner can install/pair/work/approve/revoke/diagnose/uninstall with plain-language UI and no routine CLI; one-time official setup exceptions documented | T28 | NOT RUN |
 | A20 | Reviewed upstream detection, verified explicit release update, no automated upstream execution, reproducible/documented build and rollback | T16 T29 | NOT RUN |
 | A21 | Independent review closes all Critical/High security and P0/P1 functional/reliability blockers; residual risks disclosed; release artifact corresponds to reviewed commit | T30 | NOT RUN |
-| A22 | Owner approves final device/provider compatibility, known limitations and signed/notarized distribution or explicit disclosed development-build limitation | T16 T23–T28 T30 | NOT RUN |
+| A22 | Owner approves final device/provider compatibility, known limitations and signed/notarized distribution or explicit disclosed development-build limitation | T16 T23 T26–T28 T30 | NOT RUN |
 
 ## Release decision
 Development builds remain local-only/synthetic until security review permits controlled public testing. A release is not ready merely because code compiles, CI passes or dashboard opens. Require gate-by-gate evidence with commit hash and environment, actual provider tests, actual native app measurements and independent review. If a provider changes authentication or feature availability, mark that specific support blocked and do not lower security. No public release with unresolved P0/P1 risks. Record remaining optional enhancements, known limitations and rollback steps. Owner approval required before publishing a release or distributing a binary.
