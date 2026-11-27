@@ -191,6 +191,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial F08/T08/T17. `get_file_info` accepts optional `include_sha256`. The macOS helper uses the protected read path and CommonCrypto to hash approved regular files up to 256 KiB. It returns metadata and the digest from the same validated read without sending the file body to the daemon. Ordinary metadata calls keep their previous shape and do not read file content.
 - The loopback regression first failed on the new flag, then verified the hash of raw binary bytes, rejection of directories, symlinks, hardlinks, protected paths and a FIFO, plus `LIMIT_EXCEEDED` above the read cap. `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1), including the native build with warnings as errors. `git diff --check` passed. Concurrent mount and path stress checks remain open.
 
+### Darwin nested create compatibility probe
+
+- Partial S08/T08/F03. On Apple M1 with macOS 26.5.2 build `25F84` and Darwin `25.5.0`, a standalone temporary C probe compiled with `/usr/bin/clang -Wall -Wextra -Werror` and exited 0. `renameatx_np` accepted `RENAME_EXCL | RENAME_NOFOLLOW_ANY | 0x00000020` for a new file in a synthetic nested directory. `cmp` confirmed the destination bytes. The SDK 15.5 header declares `RENAME_NOFOLLOW_ANY` and omits `RENAME_RESOLVE_BENEATH`. The probe used the numeric value published by Apple and left no production code or fixtures. [Apple XNU flag definitions](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/stdio.h)
+- Apple’s current source applies `RENAME_RESOLVE_BENEATH` during pathname lookup, so the positive probe leaves concurrent parent movement and mount behavior unverified. Nested creates remain closed pending that evidence and review. The flag also provides no expected-file-content predicate for atomic replacement. [Apple XNU rename implementation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/vfs/vfs_syscalls.c)
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
