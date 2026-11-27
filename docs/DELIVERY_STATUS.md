@@ -211,7 +211,8 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 ### Review-mode daemon benchmark
 
 - Partial T27/A18. `npm run benchmark:daemon -- 600 10 review` starts five fresh loopback daemons. For idle measurement, the benchmark selects Review through the private control socket on the fifth daemon, approves a synthetic OAuth request, and verifies an MCP read before and after the interval. The SDK client runs in the benchmark process and is excluded from sampled daemon RSS/CPU. The report includes connection time and both read latencies.
-- The focused test first reported Off when Review was requested. `node --test tests/alpha-cli.test.mjs` passed 7/7 after implementation, and `npm test` passed 19/19 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Ten-minute Review results and broader workloads remain open.
+- The focused test first reported Off when Review was requested. `node --test tests/alpha-cli.test.mjs` passed 7/7 after implementation, and `npm test` passed 19/19 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed.
+- The ten-minute run exited 0 after starting at `c95ca1e` with `npm run --silent benchmark:daemon -- 600 10 review`. Across 121 samples over 600.003 seconds, daemon RSS was 14,368,768 bytes median and 18,710,528 bytes p95. Mean CPU was 0.059% of one core. Five fresh starts took a median 139 ms and a max 245 ms. Authenticated MCP connect took 138 ms. The first and post-idle reads took 21 ms and 122 ms and both returned the expected fixture. Other development commands ran during the interval and the native helper was rebuilt, so the two read times do not form a controlled before/after comparison. Idle Review core measurements are below the targets. Broader workloads, dashboard, tunnel, and package measurements remain open under T27/A18.
 
 ### Revalidate the private state directory during file tools
 
@@ -236,6 +237,10 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 
 - Partial S05/S16/T05. Startup runs SQLite `quick_check` and validates that OAuth records contain JSON objects. Failed initialization closes the database, including failures during statement preparation. Corrupt state is preserved for recovery.
 - The regression first observed successful startup with a malformed OAuth record inside an intact SQLite database. It now verifies rejection for that case and for an invalid database file, no surviving control socket or MCP listener, preservation of the corrupt bytes or record, and recovery on the same port after repair of the synthetic fixture. `npm test` passed 21/21 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. This does not test schema-valid semantic corruption of token fields or an operator recovery interface.
+
+### Verify authorization code and refresh expiry
+
+- Partial S03/S05/T04/T05. A synthetic loopback fixture advances the clock across the configured lifetimes. An unused code is rejected at 60 seconds and an exchanged code is rejected on replay. An unused refresh token is rejected at 30 days. Another grant rotates successfully at days 28, 56 and 84 and then rejects refresh at day 90. All four negative exchanges return `invalid_grant` without issuing an access token. `npm test` passed 21/21 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Hosted client recovery after expiry remains unverified.
 
 ### G1 preliminary review evidence
 

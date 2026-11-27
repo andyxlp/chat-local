@@ -746,17 +746,23 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     event.clientId === 'second-client'))
   assert.equal((await diagnostics()).body.includes('second-client'), false)
 
+  const issueFixtureCode = async () => {
+    const start = await browser('/auth?' + params)
+    assert.equal(start.status, 303)
+    const path = start.headers.get('location')
+    const pairing = await (await browser(path)).json()
+    assert.equal((await post('/approve', { id: pairing.id, code: pairing.code })).status, 204)
+    const result = await browser(path, continuation)
+    assert.equal(result.status, 303)
+    const finish = await browser(result.headers.get('location'))
+    assert.equal(finish.status, 303)
+    const issued = new URL(finish.headers.get('location')).searchParams.get('code')
+    assert.ok(issued)
+    return issued
+  }
   // Use a fresh code for the malformed exchange. It must never produce a token.
-  const secondStart = await browser('/auth?' + params)
-  const secondPath = secondStart.headers.get('location')
-  const secondPairing = await (await browser(secondPath)).json()
-  assert.equal((await post('/approve', { id: secondPairing.id, code: secondPairing.code })).status, 204)
-  const secondResult = await browser(secondPath, continuation)
-  const secondCallback = new URL((await browser(secondResult.headers.get('location'))).headers.get('location'))
-  const secondCode = secondCallback.searchParams.get('code')
-  assert.ok(secondCode)
   const missingExchange = await token('authorization_code', {
-    code: secondCode, code_verifier: verifier, redirect_uri: redirect,
+    code: await issueFixtureCode(), code_verifier: verifier, redirect_uri: redirect,
   }, null)
   assert.equal(missingExchange.status, 400)
   const missingError = await missingExchange.json()
@@ -772,4 +778,60 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.deepEqual(JSON.parse((await pairings()).body), [])
   assert.equal((await post('/approve', { id: expiringPairing.id, code: expiringPairing.code })).status, 409)
   assert.equal((await browser(expiringPath, continuation)).status, 404)
+
+  const expiredCode = await issueFixtureCode()
+  t.mock.timers.setTime(Date.now() + 60_000)
+  const rejectedExpired = await token('authorization_code', {
+    code: expiredCode, code_verifier: verifier, redirect_uri: redirect,
+  })
+  assert.equal(rejectedExpired.status, 400)
+  const expiredError = await rejectedExpired.json()
+  assert.equal(expiredError.error, 'invalid_grant')
+  assert.equal('access_token' in expiredError, false)
+
+  const replayFields = { code: await issueFixtureCode(), code_verifier: verifier, redirect_uri: redirect }
+  const originalExchange = await token('authorization_code', replayFields)
+  assert.equal(originalExchange.status, 200)
+  assert.ok((await originalExchange.json()).access_token)
+  const replayed = await token('authorization_code', replayFields)
+  assert.equal(replayed.status, 400)
+  const replayError = await replayed.json()
+  assert.equal(replayError.error, 'invalid_grant')
+  assert.equal('access_token' in replayError, false)
+
+  const unusedExchange = await token('authorization_code', {
+    code: await issueFixtureCode(), code_verifier: verifier, redirect_uri: redirect,
+  })
+  assert.equal(unusedExchange.status, 200)
+  const unusedRefresh = (await unusedExchange.json()).refresh_token
+  assert.ok(unusedRefresh)
+  const rollingExchange = await token('authorization_code', {
+    code: await issueFixtureCode(), code_verifier: verifier, redirect_uri: redirect,
+  })
+  assert.equal(rollingExchange.status, 200)
+  let rollingRefresh = (await rollingExchange.json()).refresh_token
+  const refreshStartedAt = Date.now()
+  const day = 86400 * 1000
+  t.mock.timers.setTime(refreshStartedAt + 28 * day)
+  const firstRotation = await token('refresh_token', { refresh_token: rollingRefresh })
+  assert.equal(firstRotation.status, 200)
+  rollingRefresh = (await firstRotation.json()).refresh_token
+  t.mock.timers.setTime(refreshStartedAt + 30 * day)
+  const rejectedRefresh = await token('refresh_token', { refresh_token: unusedRefresh })
+  assert.equal(rejectedRefresh.status, 400)
+  const refreshError = await rejectedRefresh.json()
+  assert.equal(refreshError.error, 'invalid_grant')
+  assert.equal('access_token' in refreshError || 'refresh_token' in refreshError, false)
+  for (const elapsedDays of [56, 84]) {
+    t.mock.timers.setTime(refreshStartedAt + elapsedDays * day)
+    const rotation = await token('refresh_token', { refresh_token: rollingRefresh })
+    assert.equal(rotation.status, 200)
+    rollingRefresh = (await rotation.json()).refresh_token
+  }
+  t.mock.timers.setTime(refreshStartedAt + 90 * day)
+  const rejectedAtCeiling = await token('refresh_token', { refresh_token: rollingRefresh })
+  assert.equal(rejectedAtCeiling.status, 400)
+  const ceilingError = await rejectedAtCeiling.json()
+  assert.equal(ceilingError.error, 'invalid_grant')
+  assert.equal('access_token' in ceilingError || 'refresh_token' in ceilingError, false)
 })
