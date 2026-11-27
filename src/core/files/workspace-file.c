@@ -260,7 +260,7 @@ int main(int argc, char **argv) {
         same_private_state(stage, staging, &staging_identity) && same_root(rootfd, root, &approved);
     int result = 1;
     if (success) {
-        if (!renameatx_np(stage, temp, dir, name, RENAME_EXCL)) result = 0;
+        if (!renameatx_np(stage, temp, dir, name, RENAME_EXCL | RENAME_NOFOLLOW_ANY)) result = 0;
         else if (errno == EEXIST) result = 2;
     }
     if (result) unlinkat(stage, temp, 0);
