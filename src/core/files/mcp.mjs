@@ -9,6 +9,7 @@ const schema = (fields, required = Object.keys(fields)) => fromJsonSchema({
   type: 'object', additionalProperties: false, required, properties: fields,
 })
 const byteLimit = 256 * 1024
+const maxRequestBodySize = 2 * 1024 * 1024
 const text = { type: 'string', maxLength: byteLimit }
 const expected_sha256 = { type: 'string', pattern: '^[a-fA-F0-9]{64}$' }
 const writeFields = { path, content: text, expected_sha256 }
@@ -232,5 +233,5 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       return { content: [{ type: 'text', text: updated }], structuredContent: { sha256: hash(updated), size } }
     })
     return server
-  }, { legacy: 'stateless', maxRequestBodySize: 2 * 1024 * 1024 }))
+  }, { legacy: 'stateless', maxRequestBodySize }), { maxRequestBodySize })
 }

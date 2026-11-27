@@ -51,6 +51,15 @@ test('fresh local service keeps remote disabled and control private', async t =>
   const headers = { authorization: service.controlAuthorization }
   const status = await control(socket, '/status', { headers })
   assert.equal(status.status, 200)
+  const oversized = JSON.stringify({ mode: 'off', filler: 'x'.repeat(2048) })
+  for (const bodyHeaders of [{ 'content-length': Buffer.byteLength(oversized) }, { 'transfer-encoding': 'chunked' }]) {
+    const rejected = await control(socket, '/mode', {
+      method: 'POST', headers: { ...headers, ...bodyHeaders }, body: oversized,
+    })
+    assert.equal(rejected.status, 413)
+  }
+  const malformed = await control(socket, '/mode', { method: 'POST', headers, body: '{' })
+  assert.equal(malformed.status, 400)
   assert.deepEqual(JSON.parse(status.body), { remoteEnabled: false, mode: 'review', workspaceId: null })
   assert.equal((await control(socket, '/status', { headers: { ...headers, origin: 'https://example.invalid' } })).status, 403)
   assert.equal((await control(socket, '/status', { headers: { ...headers, host: 'example.invalid' } })).status, 403)
@@ -151,6 +160,37 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const tokens = await response.json()
   assert.ok(tokens.access_token)
   assert.ok(tokens.refresh_token)
+  const oversizedMcp = await new Promise((resolve, reject) => {
+    const req = request(service.mcpUrl, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + tokens.access_token,
+        accept: 'application/json, text/event-stream', 'content-type': 'application/json',
+        'mcp-protocol-version': '2025-11-25', 'content-length': 2 * 1024 * 1024 + 1,
+      },
+    }, response => {
+      response.resume()
+      resolve(response.statusCode)
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  assert.equal(oversizedMcp, 413)
+  let throttled = false
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const rejected = await fetch(new URL('/auth', service.mcpUrl), { redirect: 'manual' })
+    const status = rejected.status
+    await rejected.body.cancel()
+    if (status === 429) {
+      assert.ok(Number(rejected.headers.get('retry-after')) > 0)
+      throttled = true
+      break
+    }
+    assert.equal(status, 400)
+  }
+  assert.equal(throttled, true)
+
+
   const call = async (name, args) => {
     const result = await fetch(service.mcpUrl, {
       method: 'POST',

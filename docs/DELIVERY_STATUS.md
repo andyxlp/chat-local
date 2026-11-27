@@ -84,6 +84,12 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - `npm test` passed 11/11 on the Phase 1 environment above. `git diff --check` passed.
 - Partial S05/S06/T04–T06: a synthetic clock first exposed early access loss after the three-minute browser session expired. Issued tokens now follow the separately approved durable grant and their own configured lifetimes. The regression admits a loopback upload shortly before access expiry, closes it at expiry, shows that a new request with the expired token receives 401, and verifies that a refresh restores access without another pairing. Refresh replay still revokes the renewed family. Other auth expiry cases and external clients remain unverified.
 
+### Request bounds
+
+- `npm test` passed 11/11 on the Phase 1 environment above. `git diff --check` passed.
+- Partial S16/T14: Unix control enforces a 2 KiB byte cap and strict UTF-8. Oversized declared and chunked control bodies return HTTP 413, malformed JSON returns HTTP 400. MCP enforces the 2 MiB cap in the Node adapter and protocol handler. The HTTP integration test verifies that an oversized declared length is rejected before body transmission.
+- New OAuth authorization starts on `/auth` have a process-local limit of 20 per monotonic 60-second window. The test verifies HTTP 429 with `Retry-After` after malformed authorization starts and then verifies file access with a pre-existing grant. This loopback control does not exercise public-edge rate limiting or all abuse cases.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

@@ -30,13 +30,20 @@ function json(response, status, body) {
   }).end(JSON.stringify(body))
 }
 
+const maxControlBody = 2048
+
+class ControlBodyTooLarge extends Error {}
+
 async function body(request) {
-  let data = ''
-  for await (const chunk of request) {
-    data += chunk
-    if (Buffer.byteLength(data) > 2048) throw new Error('Request is too large')
+  if (Number(request.headers['content-length']) > maxControlBody) throw new ControlBodyTooLarge()
+  const chunks = []
+  let bytes = 0
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    bytes += chunk.length
+    if (bytes > maxControlBody) throw new ControlBodyTooLarge()
+    chunks.push(chunk)
   }
-  return JSON.parse(data)
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, bytes)))
 }
 
 export async function startLocalAlpha(stateDirectory, { client, workspace: workspacePath, port = 0 } = {}) {
@@ -81,10 +88,15 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     state.remoteEnabled = mode !== 'off'
     state.mode = mode === 'off' ? 'review' : mode
   }
-  const limits = { maxHeaderSize: 8192, requestTimeout: 10_000, headersTimeout: 5000, keepAliveTimeout: 1000 }
+  const limits = {
+    maxHeaderSize: 8192, requestTimeout: 10_000, headersTimeout: 5000, keepAliveTimeout: 1000,
+    connectionsCheckingInterval: 1000,
+  }
   let issuer
   let store
   let resource
+  let authorizationWindowEnds = 0
+  let authorizationStarts = 0
   const control = createServer(limits, async (request, response) => {
     if (request.headers.host !== 'localhost' || request.headers.origin !== undefined ||
         request.headers['sec-fetch-site'] !== undefined) {
@@ -157,7 +169,11 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
           return response.writeHead(204).end()
         }
         return json(response, 409, { error: 'CONTROL_REJECTED' })
-      } catch {
+      } catch (error) {
+        if (error instanceof ControlBodyTooLarge) {
+          response.setHeader('Connection', 'close')
+          return json(response, 413, { error: 'REQUEST_TOO_LARGE' })
+        }
         return json(response, 400, { error: 'INVALID_REQUEST' })
       }
     }
@@ -168,6 +184,18 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     const path = request.url.split('?')[0]
     let failure = 'AUTH_UNAVAILABLE'
     try {
+      if (issuer && path === '/auth') {
+        const now = performance.now()
+        if (now >= authorizationWindowEnds) {
+          authorizationStarts = 0
+          authorizationWindowEnds = now + 60_000
+        }
+        if (authorizationStarts >= 20) {
+          response.setHeader('Retry-After', Math.ceil((authorizationWindowEnds - now) / 1000))
+          return json(response, 429, { error: 'AUTH_RATE_LIMIT' })
+        }
+        authorizationStarts++
+      }
       if (issuer && path === '/.well-known/oauth-protected-resource/mcp') {
         return json(response, 200, {
           resource: resource.href, authorization_servers: [resource.origin],
