@@ -100,7 +100,7 @@ async function write(workspace, args, signal) {
     structuredContent: { sha256: hash(args.content), size: Buffer.byteLength(args.content) } }
 }
 
-export function workspaceHandler(workspace, grant, state, pauseSignal, activity) {
+export function workspaceHandler(workspace, grant, state, accessSignal, activity) {
   return toNodeHandler(createMcpHandler(() => {
     const server = new McpServer({ name: 'ChatLocal', version: '0.0.0' })
     const register = (name, options, capability, operation) => server.registerTool(name, options, async (args, extra) => {
@@ -112,7 +112,7 @@ export function workspaceHandler(workspace, grant, state, pauseSignal, activity)
         return failure(denial)
       }
       try {
-        const signals = [pauseSignal, AbortSignal.timeout(Math.max(0, Math.min(8000, grant.expiresAt - Date.now())))]
+        const signals = [accessSignal, AbortSignal.timeout(Math.max(0, Math.min(8000, grant.expiresAt - Date.now())))]
         if (extra.signal) signals.push(extra.signal)
         const signal = AbortSignal.any(signals)
         signal.throwIfAborted()

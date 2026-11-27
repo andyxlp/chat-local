@@ -49,6 +49,26 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   let workspace = workspacePath ? await openWorkspace(workspacePath, stateDirectory) : undefined
   const state = { remoteEnabled: false, mode: 'review', workspaceId: workspace?.id ?? null }
   let pause = new AbortController()
+  const activeByGrant = new Map()
+  function cancelGrant(id) {
+    for (const controller of activeByGrant.get(id) ?? []) controller.abort()
+  }
+  function trackGrant(id, response) {
+    const controller = new AbortController()
+    const active = activeByGrant.get(id) ?? new Set()
+    active.add(controller)
+    activeByGrant.set(id, active)
+    const signal = AbortSignal.any([pause.signal, controller.signal])
+    const disconnect = () => response.destroy()
+    signal.addEventListener('abort', disconnect, { once: true })
+    response.once('close', () => {
+      signal.removeEventListener('abort', disconnect)
+      active.delete(controller)
+      if (!active.size) activeByGrant.delete(id)
+      controller.abort()
+    })
+    return signal
+  }
   function setMode(mode) {
     if (mode === 'off' || (state.mode === 'edit' && mode === 'review')) {
       pause.abort()
@@ -131,8 +151,6 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
             /^[a-zA-Z0-9_-]{20,256}$/.test(input.grantId)) {
           await issuer.revoke(input.grantId)
           store.activity.record('grant_revoke', 'success')
-          pause.abort()
-          pause = new AbortController()
           return response.writeHead(204).end()
         }
         return json(response, 409, { error: 'CONTROL_REJECTED' })
@@ -173,7 +191,8 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         grant, state, workspaceId: workspace?.id, capability: 'read', now: Date.now(),
       })
       if (denial) return json(response, 403, { error: denial })
-      return await workspaceHandler(workspace, grant, state, pause.signal, store.activity)(request, response)
+      const signal = trackGrant(grant.grantId, response)
+      return await workspaceHandler(workspace, grant, state, signal, store.activity)(request, response)
     } catch {
       if (response.headersSent) return response.destroy()
       return json(response, 500, { error: failure })
@@ -188,7 +207,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   try {
     await listen(control, { path: socketPath })
     await chmod(socketPath, 0o600)
-    store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'))
+    store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'), cancelGrant)
     await listen(mcp, { port, host: '127.0.0.1' })
     resource = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`)
     if (client) issuer = createIssuer(resource, client, store.Adapter)

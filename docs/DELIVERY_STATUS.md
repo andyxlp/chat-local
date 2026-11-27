@@ -73,7 +73,13 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - `npm test` passed 11/11 on the Phase 1 environment above. `git diff --check` passed.
 - Partial F17/F18/P20/T10: the authenticated Unix control and CLI can select another absolute workspace path. Selection pauses MCP, cancels the previous dispatch signal, and clears pending pairings. An invalid selection leaves the current workspace available. Integration tests verify that the original grant is rejected for the new workspace after resuming Review, and works again when its original workspace is reselected. `get_current_project` returns only the approved opaque workspace ID. Selection applies to the current process. Native picker and restart-time selection UI remain pending.
 
-G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation of in-flight work, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
+### Grant-scoped request cancellation
+
+- `npm test` passed 11/11 on the Phase 1 environment above. `git diff --check` passed.
+- Partial S06/T06: a synthetic loopback MCP request with an incomplete body stayed connected after refresh replay before the fix. After the fix, deleting the durable grant family aborts its accepted requests and closes their connections. Local revocation uses the same storage path. Pause and workspace changes close all accepted workspace requests. A disconnected client also cancels its outstanding file operation. Completed filesystem changes can persist.
+- The loopback regression exercises refresh-replay cancellation of a request awaiting its body, followed by rejection of new requests under the revoked grant. Streaming and child-process cancellation remain separate verification items.
+
+G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.

@@ -6,7 +6,7 @@ import { openActivity } from '../audit/activity.mjs'
 const now = () => Math.floor(Date.now() / 1000)
 const digest = value => createHash('sha256').update(value).digest('hex')
 
-export function openOAuthStore(path) {
+export function openOAuthStore(path, onGrantRevoked = () => {}) {
   const file = openSync(path, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW |
     constants.O_NONBLOCK, 0o600)
   try {
@@ -95,7 +95,7 @@ export function openOAuthStore(path) {
 
     async revokeByGrantId(id) {
       const key = digest(id)
-      revoke.run(key, key)
+      if (revoke.run(key, key).changes !== 0) onGrantRevoked(id)
     }
   }
 

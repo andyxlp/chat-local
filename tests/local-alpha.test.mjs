@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import { link, mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -251,11 +252,35 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await call('list_directory', {})).structuredContent.code, 'FILE_UNAVAILABLE')
   await rm(workspace, { recursive: true, force: true })
   await rename(moved, workspace)
-  const concurrent = await Promise.all(Array.from({ length: 4 }, () =>
-    token('refresh_token', { refresh_token: tokens.refresh_token })))
-  assert.deepEqual(concurrent.map(result => result.status).sort(), [200, 400, 400, 400])
-  const rotated = await concurrent.find(result => result.ok).json()
-  assert.notEqual(rotated.refresh_token, tokens.refresh_token)
-  assert.equal((await token('refresh_token', { refresh_token: rotated.refresh_token })).status, 400)
+  const queued = request(service.mcpUrl, {
+    method: 'POST',
+    headers: {
+      ...bearer,
+      accept: 'application/json, text/event-stream',
+      'content-type': 'application/json',
+      'mcp-protocol-version': '2025-11-25',
+    },
+  })
+  const canceled = new Promise(resolve => {
+    queued.on('error', error => resolve(error.code))
+    queued.on('response', response => {
+      response.resume()
+      resolve(response.statusCode)
+    })
+  })
+  try {
+    await new Promise(resolve => queued.write('{"jsonrpc":"2.0",', resolve))
+    // Give the loopback server time to admit the request while its body is incomplete.
+    await delay(50)
+    const concurrent = await Promise.all(Array.from({ length: 4 }, () =>
+      token('refresh_token', { refresh_token: tokens.refresh_token })))
+    assert.deepEqual(concurrent.map(result => result.status).sort(), [200, 400, 400, 400])
+    const rotated = await concurrent.find(result => result.ok).json()
+    assert.notEqual(rotated.refresh_token, tokens.refresh_token)
+    assert.equal((await token('refresh_token', { refresh_token: rotated.refresh_token })).status, 400)
+    assert.equal(await Promise.race([canceled, delay(500, 'still connected', { ref: false })]), 'ECONNRESET')
+  } finally {
+    queued.destroy()
+  }
   assert.equal((await fetch(service.mcpUrl, { headers: bearer })).status, 401)
 })
