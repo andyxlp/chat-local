@@ -276,6 +276,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S05/S17/T05/T15. The local CLI now distinguishes an OAuth store open or verification failure from an invalid registration. It tells the owner to preserve the state directory and omits the underlying exception, path, and database content. The corrupt-store fixture first reproduced the generic configuration message and now verifies the exact redacted output and exit status.
 - `npm test` passed 29/29 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). `npm run alpha:demo` with synthetic approval verified OAuth, file read, file create, and revocation at `cc80717`. `npm audit --ignore-scripts --audit-level=high` reported zero known vulnerabilities for the current lockfile.
 
+### Verify the alpha demo under loopback-only networking
+
+- Partial S01/S17/T15/T29. [The manual check](../scripts/check-loopback-network.sh) applies an extra macOS sandbox profile to the pinned Node process. It allows local TCP and the disposable demo control socket. A connection to the non-loopback test address `192.0.2.1:443` has to fail with a permission error before the script runs the demo.
+- `sh -n scripts/check-loopback-network.sh` and `sh scripts/check-loopback-network.sh` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The managed shell could not apply a nested profile, so the successful check used approved host access. The control probe was denied, and the synthetic OAuth approval, MCP file read and create, and revocation all completed under the profile. This demonstrates that the exercised flow works with off-machine networking denied. Packet capture and egress verification for future daemon, tunnel, and updater workflows remain open.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
