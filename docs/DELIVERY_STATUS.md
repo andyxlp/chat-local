@@ -296,6 +296,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S08/S09/T08/T09/T10. The owner-only workspace selector now checks each component of the canonical workspace path using the same normalized protected-name policy as file tools. The regression initially accepted a folder inside a synthetic credential directory. It now rejects that folder and one inside a full-width spelling of `Library`. The original workspace remains available after a denied selection. A separate disposable probe confirmed that this Mac resolves alternate casing of the same APFS directory to the same canonical path.
 - `node --test tests/local-alpha.test.mjs` passed 3/3 and `npm test` passed 30/30 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed.
 
+### Verify owner controls stay separate from authenticated MCP
+
+- Partial S02/S07/T02/T07. A valid loopback MCP bearer receives 404 for all eleven private control routes even with forwarded headers. The Unix socket rejects that bearer, and the TCP listener does not expose the control route even when given the disposable fixture's valid local credential. The Unix listener rejects browser fetch metadata. The TCP listener rejects a forged Host or Origin even when headers claim a trusted proxy value.
+- The Host check uses Node's raw HTTP request API because `fetch` retained the URL-derived Host. `node --test tests/local-alpha.test.mjs` passed 3/3, `npm test` passed 30/30, and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This is loopback evidence. Actual tunnel ingress behavior remains unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

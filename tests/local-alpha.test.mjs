@@ -110,6 +110,7 @@ test('fresh local service keeps remote disabled and control private', async t =>
   assert.deepEqual(JSON.parse(status.body), { remoteEnabled: false, mode: 'review', workspaceId: null })
   assert.equal((await control(socket, '/status', { headers: { ...headers, origin: 'https://example.invalid' } })).status, 403)
   assert.equal((await control(socket, '/status', { headers: { ...headers, host: 'example.invalid' } })).status, 403)
+  assert.equal((await control(socket, '/status', { headers: { ...headers, 'sec-fetch-site': 'same-origin' } })).status, 403)
   assert.equal((await fetch(new URL('/status', service.mcpUrl))).status, 404)
   assert.equal((await fetch(service.mcpUrl)).status, 401)
   for (const method of ['tools/list', 'tools/call']) {
@@ -310,6 +311,39 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const tokens = await response.json()
   assert.ok(tokens.access_token)
   assert.ok(tokens.refresh_token)
+  const proxyHeaders = {
+    forwarded: 'for=127.0.0.1;host=localhost;proto=https',
+    'x-forwarded-for': '127.0.0.1', 'x-forwarded-host': 'localhost', 'x-forwarded-proto': 'https',
+  }
+  const bearerHeaders = { authorization: 'Bearer ' + tokens.access_token, ...proxyHeaders }
+  assert.equal((await control(socket, '/status', { headers: bearerHeaders })).status, 401)
+  for (const [method, route] of [
+    ['GET', '/status'], ['GET', '/diagnostics'], ['GET', '/activity'], ['GET', '/pairings'], ['GET', '/grants'],
+    ['POST', '/activity/clear'], ['POST', '/workspace'], ['POST', '/mode'], ['POST', '/approve'],
+    ['POST', '/deny'], ['POST', '/revoke'],
+  ]) {
+    const rejected = await fetch(new URL(route, service.mcpUrl), { method, headers: bearerHeaders })
+    assert.equal(rejected.status, 404, route)
+    assert.deepEqual(await rejected.json(), { error: 'NOT_FOUND' })
+  }
+  const remoteControl = await fetch(new URL('/status', service.mcpUrl), {
+    headers: { authorization: service.controlAuthorization, ...proxyHeaders },
+  })
+  assert.equal(remoteControl.status, 404)
+  const forgedHost = await new Promise((resolve, reject) => {
+    const req = request(service.mcpUrl, {
+      headers: { ...bearerHeaders, host: 'example.invalid', 'x-forwarded-host': service.mcpUrl.host },
+    }, res => {
+      res.resume()
+      resolve(res.statusCode)
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  assert.equal(forgedHost, 403)
+  const forgedOrigin = await fetch(service.mcpUrl, { headers: { ...bearerHeaders, origin: 'https://example.invalid' } })
+  assert.equal(forgedOrigin.status, 403)
+  assert.deepEqual(await forgedOrigin.json(), { error: 'ORIGIN_DENIED' })
   const oversizedMcp = await new Promise((resolve, reject) => {
     const req = request(service.mcpUrl, {
       method: 'POST',
