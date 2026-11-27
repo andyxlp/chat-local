@@ -142,6 +142,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial P06/S04/T03/T07: the owner-side `pairings` command lists the pending request ID, local registration, redirect origin, scope and expiry. Only the authenticated Unix socket exposes this list. Pairing codes and full redirect URIs are excluded. The browser displays the locally registered client ID alongside the redirect origin.
 - The integration fixture verifies that denied and expired requests disappear from the list, missing control credentials are rejected, the MCP listener does not expose the list, and an expired pairing cannot be approved or completed.
 
+### Unicode workspace filenames
+
+- `npm test` passed 16/16 and `git diff --check` passed.
+- Partial F01/F03/F04/F06/F07/S08/S09/T08/T09/T17: authenticated MCP can read, list, search, and create files named with Unicode letters, marks, or numbers and common punctuation. Tests use Vietnamese names with spaces, reject control-character names, and verify that a batch rejects NFC/NFD aliases before creating either target. Path components remain byte-bounded. Protected matching uses normalized names and excludes invisible Unicode code points. Native lookup still uses the original approved path spelling.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

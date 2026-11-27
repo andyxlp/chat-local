@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const limit = 256 * 1024
 const helper = fileURLToPath(new URL('../../../build/workspace-file', import.meta.url))
-const safeName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const unsupportedNameCharacter = /[^\p{L}\p{M}\p{N}_. ()-]/u
 const secretName = /^(?:id_(?:rsa|dsa|ed25519|ecdsa)(?:\.|$)|authorized_keys$)|(?:password|secret|credential|token|keychain)|\.(?:env|pem|key|p12|pfx|kdbx)$/i
 
 export class WorkspaceConflict extends Error {}
@@ -17,7 +17,10 @@ function protectedDirectory(name) {
 }
 
 function visibleName(name) {
-  return safeName.test(name) && !secretName.test(name) && !protectedDirectory(name)
+  if (unsupportedNameCharacter.test(name) || !name.trim() || Buffer.byteLength(name) > 128 ||
+      /\p{Default_Ignorable_Code_Point}/u.test(name)) return false
+  const normalized = name.normalize('NFKC')
+  return !secretName.test(normalized) && !protectedDirectory(normalized)
 }
 
 function decodeEntries(buffer) {
@@ -44,7 +47,7 @@ export async function openWorkspace(path, stateDirectory) {
   const run = (action, name, content, signal) => {
     const parts = name.split('/')
     if (!(action === 'list' && name === '') &&
-        (parts.length > 20 || !parts.every(visibleName) || (action === 'create' && parts.length !== 1))) {
+        (Buffer.byteLength(name) > 512 || parts.length > 20 || !parts.every(visibleName) || (action === 'create' && parts.length !== 1))) {
       throw new Error('File unavailable')
     }
     const input = Buffer.from(content)

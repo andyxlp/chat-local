@@ -203,7 +203,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       const seen = new Set()
       const prepared = []
       for (const file of files) {
-        const key = file.path.toLowerCase()
+        const key = file.path.normalize('NFC').toLowerCase()
         if (seen.has(key) || !workspace.canCreate(file.path)) return failure('INVALID_BATCH')
         try {
           const encoded = encodeWorkspaceText(file.content, file)

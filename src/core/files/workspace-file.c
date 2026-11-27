@@ -50,9 +50,9 @@ static int write_all(int fd, const unsigned char *buffer, size_t size) {
 
 static int safe_name(const char *name) {
     if (!*name || name[0] == '.' || strlen(name) > 128) return 0;
-    for (const char *p = name; *p; ++p) {
-        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
-              (*p >= '0' && *p <= '9') || *p == '-' || *p == '_' || *p == '.')) return 0;
+    // Keep separators and control bytes out of native path components and TSV output.
+    for (const unsigned char *p = (const unsigned char *)name; *p; ++p) {
+        if (*p < 0x20 || *p == 0x7f || *p == '/' || *p == '\\' || *p == ':') return 0;
     }
     return 1;
 }

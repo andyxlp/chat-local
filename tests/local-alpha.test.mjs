@@ -284,6 +284,26 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(nested.files[1].code, 'FILE_UNAVAILABLE')
   assert.equal((await call('read_file', { path: 'notes/nested.txt', start_line: 2, end_line: 2 })).content[0].text,
     'local fixture in notes')
+  const reportName = 'Báo cáo 2026.txt'
+  await writeFile(join(workspace, 'notes', reportName), 'fixture budget')
+  assert.equal((await call('read_file', { path: 'notes/' + reportName })).content[0].text, 'fixture budget')
+  const visibleNotes = await call('list_directory', { path: 'notes' })
+  assert.ok(visibleNotes.structuredContent.entries.some(entry => entry.name.normalize('NFC') === reportName))
+  const searchUnicode = await call('search_files', { path: 'notes', query: 'fixture budget' })
+  assert.equal(searchUnicode.structuredContent.entries[0].path.normalize('NFC'), 'notes/' + reportName)
+  const createdUnicode = await call('write_file', { path: 'Bản sao.txt', content: 'fixture copy' })
+  assert.equal(createdUnicode.isError, undefined)
+  assert.equal(await readFile(join(workspace, 'Bản sao.txt'), 'utf8'), 'fixture copy')
+  const equivalent = 'Bản mới.txt'
+  const aliasBatch = await call('write_files', { files: [
+    { path: equivalent, content: 'first' }, { path: equivalent.normalize('NFD'), content: 'second' },
+  ] })
+  assert.equal(aliasBatch.structuredContent.code, 'INVALID_BATCH')
+  await assert.rejects(readFile(join(workspace, equivalent)), { code: 'ENOENT' })
+  await writeFile(join(workspace, 'notes', 'unsafe\nname.txt'), 'fixture budget')
+  assert.equal((await call('read_file', { path: 'notes/unsafe\nname.txt' })).isError, true)
+  const unsafeNames = await call('list_directory', { path: 'notes' })
+  assert.equal(unsafeNames.structuredContent.entries.some(entry => entry.name.includes('unsafe')), false)
   const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Alpha\r\nBravo', 'utf16le')])
   await writeFile(join(workspace, 'notes', 'wide.txt'), utf16)
   const expectedWideHash = createHash('sha256').update(utf16).digest('hex')
