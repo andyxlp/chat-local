@@ -20,6 +20,27 @@ function control(socketPath, path, options = {}) {
   })
 }
 
+async function startIncompleteUpload(url, bearer) {
+  const queued = request(url, {
+    method: 'POST',
+    headers: {
+      ...bearer,
+      accept: 'application/json, text/event-stream',
+      'content-type': 'application/json',
+      'mcp-protocol-version': '2025-11-25',
+    },
+  })
+  const canceled = new Promise(resolve => {
+    queued.on('error', error => resolve(error.code))
+    queued.on('response', response => {
+      response.resume()
+      resolve(response.statusCode)
+    })
+  })
+  await new Promise(resolve => queued.write('{"jsonrpc":"2.0",', resolve))
+  return { queued, canceled }
+}
+
 test('fresh local service keeps remote disabled and control private', async t => {
   const stateDirectory = await mkdtemp('/tmp/chatlocal-alpha-')
   t.after(() => rm(stateDirectory, { recursive: true, force: true }))
@@ -123,6 +144,8 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await token('authorization_code', {
     code, code_verifier: 'x'.repeat(48), redirect_uri: redirect,
   })).status, 400)
+  const issuedAt = Math.floor(Date.now() / 1000) * 1000
+  t.mock.timers.enable({ apis: ['Date'], now: issuedAt })
   response = await token('authorization_code', { code, code_verifier: verifier, redirect_uri: redirect })
   assert.equal(response.status, 200, await response.clone().text())
   const tokens = await response.json()
@@ -252,35 +275,38 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await call('list_directory', {})).structuredContent.code, 'FILE_UNAVAILABLE')
   await rm(workspace, { recursive: true, force: true })
   await rename(moved, workspace)
-  const queued = request(service.mcpUrl, {
-    method: 'POST',
-    headers: {
-      ...bearer,
-      accept: 'application/json, text/event-stream',
-      'content-type': 'application/json',
-      'mcp-protocol-version': '2025-11-25',
-    },
-  })
-  const canceled = new Promise(resolve => {
-    queued.on('error', error => resolve(error.code))
-    queued.on('response', response => {
-      response.resume()
-      resolve(response.statusCode)
-    })
-  })
+  const nearExpiry = issuedAt + tokens.expires_in * 1000 - 150
+  t.mock.timers.setTime(nearExpiry)
+  const expiring = await startIncompleteUpload(service.mcpUrl, bearer)
   try {
-    await new Promise(resolve => queued.write('{"jsonrpc":"2.0",', resolve))
+    await delay(50)
+    t.mock.timers.setTime(issuedAt + tokens.expires_in * 1000)
+    assert.equal(await Promise.race([
+      expiring.canceled, delay(600, 'still connected', { ref: false }),
+    ]), 'ECONNRESET')
+    assert.equal((await fetch(service.mcpUrl, { headers: bearer })).status, 401)
+  } finally {
+    expiring.queued.destroy()
+  }
+
+  const renewed = await token('refresh_token', { refresh_token: tokens.refresh_token })
+  assert.equal(renewed.status, 200)
+  const refreshed = await renewed.json()
+  const renewedBearer = { authorization: 'Bearer ' + refreshed.access_token }
+  assert.equal((await fetch(service.mcpUrl, { headers: renewedBearer })).status, 405)
+  const { queued, canceled } = await startIncompleteUpload(service.mcpUrl, renewedBearer)
+  try {
     // Give the loopback server time to admit the request while its body is incomplete.
     await delay(50)
     const concurrent = await Promise.all(Array.from({ length: 4 }, () =>
-      token('refresh_token', { refresh_token: tokens.refresh_token })))
+      token('refresh_token', { refresh_token: refreshed.refresh_token })))
     assert.deepEqual(concurrent.map(result => result.status).sort(), [200, 400, 400, 400])
     const rotated = await concurrent.find(result => result.ok).json()
-    assert.notEqual(rotated.refresh_token, tokens.refresh_token)
+    assert.notEqual(rotated.refresh_token, refreshed.refresh_token)
     assert.equal((await token('refresh_token', { refresh_token: rotated.refresh_token })).status, 400)
     assert.equal(await Promise.race([canceled, delay(500, 'still connected', { ref: false })]), 'ECONNRESET')
   } finally {
     queued.destroy()
   }
-  assert.equal((await fetch(service.mcpUrl, { headers: bearer })).status, 401)
+  assert.equal((await fetch(service.mcpUrl, { headers: renewedBearer })).status, 401)
 })

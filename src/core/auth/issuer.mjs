@@ -45,6 +45,8 @@ export function createIssuer(resource, client, adapter) {
       Grant: 90 * 86400, RefreshToken: 30 * 86400,
     },
     clockTolerance: 0,
+    // Tokens follow the explicit owner grant, not the browser pairing session.
+    expiresWithSession: () => false,
     issueRefreshToken: () => true,
     rotateRefreshToken: true,
     interactions: { policy, url: (_ctx, interaction) => '/pair/' + interaction.uid },

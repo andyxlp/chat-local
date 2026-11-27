@@ -79,6 +79,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S06/T06: a synthetic loopback MCP request with an incomplete body stayed connected after refresh replay before the fix. After the fix, deleting the durable grant family aborts its accepted requests and closes their connections. Local revocation uses the same storage path. Pause and workspace changes close all accepted workspace requests. A disconnected client also cancels its outstanding file operation. Completed filesystem changes can persist.
 - The loopback regression exercises refresh-replay cancellation of a request awaiting its body, followed by rejection of new requests under the revoked grant. Streaming and child-process cancellation remain separate verification items.
 
+### Access-token expiry and refresh recovery
+
+- `npm test` passed 11/11 on the Phase 1 environment above. `git diff --check` passed.
+- Partial S05/S06/T04–T06: a synthetic clock first exposed early access loss after the three-minute browser session expired. Issued tokens now follow the separately approved durable grant and their own configured lifetimes. The regression admits a loopback upload shortly before access expiry, closes it at expiry, shows that a new request with the expired token receives 401, and verifies that a refresh restores access without another pairing. Refresh replay still revokes the renewed family. Other auth expiry cases and external clients remain unverified.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

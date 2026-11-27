@@ -53,15 +53,18 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   function cancelGrant(id) {
     for (const controller of activeByGrant.get(id) ?? []) controller.abort()
   }
-  function trackGrant(id, response) {
+  function trackGrant({ grantId: id, expiresAt }, response) {
     const controller = new AbortController()
     const active = activeByGrant.get(id) ?? new Set()
     active.add(controller)
     activeByGrant.set(id, active)
     const signal = AbortSignal.any([pause.signal, controller.signal])
     const disconnect = () => response.destroy()
+    const expires = setTimeout(() => controller.abort(), Math.max(0, expiresAt - Date.now()))
+    expires.unref()
     signal.addEventListener('abort', disconnect, { once: true })
     response.once('close', () => {
+      clearTimeout(expires)
       signal.removeEventListener('abort', disconnect)
       active.delete(controller)
       if (!active.size) activeByGrant.delete(id)
@@ -191,7 +194,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         grant, state, workspaceId: workspace?.id, capability: 'read', now: Date.now(),
       })
       if (denial) return json(response, 403, { error: denial })
-      const signal = trackGrant(grant.grantId, response)
+      const signal = trackGrant(grant, response)
       return await workspaceHandler(workspace, grant, state, signal, store.activity)(request, response)
     } catch {
       if (response.headersSent) return response.destroy()
