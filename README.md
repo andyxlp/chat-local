@@ -20,6 +20,10 @@ The owner wants ChatGPT as the verified v1 client, with a standards-based path f
 
 Use the Node version in `.nvmrc`. Run `npm ci --ignore-scripts`, `npm test` and `npm run benchmark`. The harness binds an ephemeral IPv4 loopback port and reads a fixture created for each run.
 
+## Try the loopback demo
+
+With Apple Command Line Tools and the Node version in `.nvmrc`, run `npm ci --ignore-scripts`, then `npm run alpha:demo`. Type `approve` when prompted. The demo uses the actual local OAuth and MCP endpoints to read and write a disposable fixture, then revokes the grant and cleans up. Press Enter to test denial. It uses loopback and needs no account, public URL, or real files.
+
 ## Run the local alpha
 
 Use an Apple Silicon Mac with Apple Command Line Tools and the Node version in `.nvmrc`. Run `npm ci --ignore-scripts` and `npm run build:native`. Prepare a disposable workspace and a separate state directory on the same volume. Set the state directory to mode `0700`. Put a mode `0600` JSON file with one locally registered OAuth client in that directory. Use synthetic credentials and an exact HTTPS redirect URI from your test client.

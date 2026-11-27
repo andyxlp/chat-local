@@ -1,8 +1,8 @@
 import { open, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { request } from 'node:http'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { requestControl } from './control.mjs'
 import { startLocalAlpha } from '../core/local-alpha.mjs'
 
 const usage = 'Usage: npm run alpha -- STATE_DIR WORKSPACE CLIENT_JSON [PORT]'
@@ -44,23 +44,9 @@ try {
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
 const commands = 'Commands: status, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace ABSOLUTE_PATH, approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
 
-function control(path, payload) {
-  return new Promise((resolve, reject) => {
-    const req = request({
-      socketPath: join(state, 'control.sock'), path, method: payload ? 'POST' : 'GET',
-      headers: { authorization: service.controlAuthorization, 'content-type': 'application/json' },
-    }, async response => {
-      let body = ''
-      try {
-        for await (const chunk of response) body += chunk
-        resolve(body || 'OK')
-      } catch (error) {
-        reject(error)
-      }
-    })
-    req.on('error', reject)
-    req.end(payload ? JSON.stringify(payload) : undefined)
-  })
+async function control(path, payload) {
+  const result = await requestControl(join(state, 'control.sock'), service.controlAuthorization, path, payload)
+  return result.body || 'OK'
 }
 
 console.log(`Loopback MCP URL: ${service.mcpUrl.href}`)

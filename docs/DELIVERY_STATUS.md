@@ -130,6 +130,12 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S03/S05/T04/T05: the pinned OAuth provider previously accepted a refresh request with the resource omitted. The issuer now requires exactly the configured MCP resource for authorization and token issuance. Fixtures verify rejection of omitted resource on authorization, code exchange and refresh, and rejection of an unrelated resource on refresh. A subsequent valid refresh succeeds. An invalid code exchange may consume that code within the provider.
 - The loopback fixture verifies that discovery advertises S256 and the expected issuer/resource, that authorization success and denial return the advertised issuer, and that an unregistered redirect is refused without redirection. Actual ChatGPT connection and external HTTPS remain unverified. [MCP authorization specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
 
+### One-command loopback demo
+
+- `npm test` passed 16/16 and `git diff --check` passed. `npm run alpha:demo` was exercised with both approval and denial.
+- The approval path starts the actual daemon on loopback with a disposable workspace, waits for terminal approval, exchanges an S256 OAuth code, calls MCP read and write, verifies the created bytes, revokes the grant, and verifies HTTP 401 for the old token. Denial returns OAuth `access_denied` without issuing a grant. Both paths stop the daemon and clean up the fixture. The demo emulates the browser client and does not follow its synthetic callback off-device.
+- This is a runnable owner smoke test for the local alpha. ChatGPT, tunnel, native packaging, and release acceptance remain unverified.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

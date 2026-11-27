@@ -11,6 +11,8 @@
     "benchmark": "node scripts/benchmark.mjs",
     "pretest": "node scripts/build-native.mjs",
     "alpha": "node src/cli/alpha.mjs",
+    "prealpha:demo": "node scripts/build-native.mjs",
+    "alpha:demo": "node scripts/alpha-demo.mjs",
     "build:native": "node scripts/build-native.mjs"
   },
   "engines": {

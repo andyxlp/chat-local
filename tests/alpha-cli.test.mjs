@@ -82,3 +82,36 @@ test('alpha refuses to replace a non-socket at the reserved control path', async
   const service = await startLocalAlpha(state)
   await service.close()
 })
+
+async function runDemo(decision) {
+  const demo = fileURLToPath(new URL('../scripts/alpha-demo.mjs', import.meta.url))
+  const child = execFile(process.execPath, [demo], { timeout: 9000 })
+  const [result] = await Promise.all([
+    new Promise((resolve, reject) => {
+      let output = ''
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data', chunk => { output += chunk })
+      child.once('error', reject)
+      child.once('close', code => resolve({ code, output }))
+    }),
+    new Promise((resolve, reject) => {
+      child.stdin.once('error', reject)
+      child.stdin.end(decision + '\n', resolve)
+    }),
+  ])
+  assert.equal(result.code, 0, result.output)
+  return result.output
+}
+
+test('one-command demo exercises approval, MCP reads, writes and revocation', { timeout: 10000 }, async () => {
+  const output = await runDemo('approve')
+  for (const step of ['OAuth grant issued', 'MCP read verified', 'MCP write verified', 'Grant revoked', 'Demo passed']) {
+    assert.ok(output.includes(step), output)
+  }
+})
+
+test('one-command demo defaults to denying the pairing', { timeout: 10000 }, async () => {
+  const output = await runDemo('')
+  assert.match(output, /Pairing denied\. No grant issued\./)
+  assert.doesNotMatch(output, /OAuth grant issued|MCP write verified/)
+})
