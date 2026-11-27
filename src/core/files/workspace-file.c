@@ -24,6 +24,12 @@ static int same_root(int fd, const char *path, const struct stat *approved) {
     return match;
 }
 
+static int same_private_state(int fd, const char *path, const struct stat *approved) {
+    struct stat current;
+    return !fstat(fd, &current) && current.st_uid == getuid() &&
+        (current.st_mode & 0777) == 0700 && same_root(fd, path, approved);
+}
+
 static ssize_t read_bounded(int fd, unsigned char *buffer) {
     size_t size = 0;
     while (size <= LIMIT) {
@@ -144,6 +150,13 @@ int main(int argc, char **argv) {
     };
     int rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
     if (rootfd < 0 || !same_root(rootfd, root, &approved)) return 1;
+    const char *staging = argv[5];
+    struct stat staging_identity = {
+        .st_dev = (dev_t)strtoull(argv[6], NULL, 10),
+        .st_ino = (ino_t)strtoull(argv[7], NULL, 10)
+    };
+    int stage = open(staging, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+    if (stage < 0 || !same_private_state(stage, staging, &staging_identity)) return 1;
     char parent_path[513] = "";
     if (!list) {
         const char *slash = strrchr(name, '/');
@@ -159,13 +172,15 @@ int main(int argc, char **argv) {
     if (list) {
         int result = list_entries(dir, approved.st_dev);
         return same_root(rootfd, root, &approved) &&
-            same_directory(rootfd, name, approved.st_dev, dir) ? result : 1;
+            same_directory(rootfd, name, approved.st_dev, dir) &&
+            same_private_state(stage, staging, &staging_identity) ? result : 1;
     }
     if (!strcmp(action, "info")) {
         struct stat entry;
         if (fstatat(dir, name, &entry, AT_SYMLINK_NOFOLLOW) ||
             !allowed_entry(&entry, approved.st_dev) || !same_root(rootfd, root, &approved) ||
-            !same_directory(rootfd, parent_path, approved.st_dev, dir)) return 1;
+            !same_directory(rootfd, parent_path, approved.st_dev, dir) ||
+            !same_private_state(stage, staging, &staging_identity)) return 1;
         return print_entry(name, &entry, NULL);
     }
     unsigned char buffer[LIMIT + 1];
@@ -177,7 +192,11 @@ int main(int argc, char **argv) {
         int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0 || fstat(fd, &before) || !S_ISREG(before.st_mode) ||
             before.st_ino != listed.st_ino || before.st_dev != listed.st_dev || before.st_nlink != 1) return 1;
-        if (before.st_size > LIMIT) return fingerprint ? 3 : 1;
+        if (before.st_size > LIMIT) {
+            return fingerprint && same_root(rootfd, root, &approved) &&
+                same_directory(rootfd, parent_path, approved.st_dev, dir) &&
+                same_private_state(stage, staging, &staging_identity) ? 3 : 1;
+        }
         ssize_t size = read_bounded(fd, buffer);
         if (size < 0 || fstat(fd, &after) || after.st_nlink != 1 ||
             before.st_size != after.st_size || size != after.st_size ||
@@ -188,7 +207,8 @@ int main(int argc, char **argv) {
             fstatat(dir, name, &listed, AT_SYMLINK_NOFOLLOW) ||
             after.st_ino != listed.st_ino || after.st_dev != listed.st_dev || listed.st_nlink != 1 ||
             !same_root(rootfd, root, &approved) ||
-            !same_directory(rootfd, parent_path, approved.st_dev, dir)) return 1;
+            !same_directory(rootfd, parent_path, approved.st_dev, dir) ||
+            !same_private_state(stage, staging, &staging_identity)) return 1;
         if (!fingerprint) return write_all(STDOUT_FILENO, buffer, (size_t)size) != 0;
         unsigned char digest[CC_SHA256_DIGEST_LENGTH];
         if (!CC_SHA256(buffer, (CC_LONG)size, digest)) return 1;
@@ -201,17 +221,9 @@ int main(int argc, char **argv) {
         sha256[sizeof(sha256) - 1] = '\0';
         return print_entry(name, &after, sha256);
     }
-    if (!create) return 1;
+    if (!create || staging_identity.st_dev != approved.st_dev) return 1;
     ssize_t size = read_bounded(STDIN_FILENO, buffer);
     if (size < 0) return 1;
-    const char *staging = argv[5];
-    struct stat staging_identity = {
-        .st_dev = (dev_t)strtoull(argv[6], NULL, 10),
-        .st_ino = (ino_t)strtoull(argv[7], NULL, 10)
-    };
-    int stage = open(staging, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
-    if (stage < 0 || !same_root(stage, staging, &staging_identity) ||
-        staging_identity.st_dev != approved.st_dev) return 1;
     char temp[64];
     snprintf(temp, sizeof(temp), ".chatlocal-%08x%08x%08x", arc4random(), arc4random(), arc4random());
     int fd = openat(stage, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -220,7 +232,7 @@ int main(int argc, char **argv) {
     int success = !write_all(fd, buffer, (size_t)size) && !fsync(fd) &&
         !fstat(fd, &pinned) && !fstatat(stage, temp, &named, AT_SYMLINK_NOFOLLOW) &&
         pinned.st_ino == named.st_ino && pinned.st_dev == named.st_dev && named.st_nlink == 1 &&
-        same_root(stage, staging, &staging_identity) && same_root(rootfd, root, &approved);
+        same_private_state(stage, staging, &staging_identity) && same_root(rootfd, root, &approved);
     int result = 1;
     if (success) {
         if (!renameatx_np(stage, temp, dir, name, RENAME_EXCL)) result = 0;

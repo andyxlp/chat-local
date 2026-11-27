@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { request } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import { link, mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { connectHarness } from './support/mcp-harness.mjs'
@@ -556,6 +556,29 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await call('read_file', { path: 'sample.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
   await rm(workspace)
   await rename(moved, workspace)
+  const movedState = join(directory, 'moved-state')
+  await rename(state, movedState)
+  try {
+    for (const [tool, args] of [
+      ['read_file', { path: 'sample.txt' }],
+      ['get_file_info', { path: 'sample.txt', include_sha256: true }],
+      ['list_directory', {}],
+    ]) {
+      assert.equal((await call(tool, args)).structuredContent.code, 'FILE_UNAVAILABLE')
+    }
+    await mkdir(state, { mode: 0o700 })
+    assert.equal((await call('read_file', { path: 'sample.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
+  } finally {
+    await rm(state, { recursive: true, force: true })
+    await rename(movedState, state)
+  }
+  await chmod(state, 0o750)
+  try {
+    assert.equal((await call('read_file', { path: 'sample.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
+  } finally {
+    await chmod(state, 0o700)
+  }
+  assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
   const nearExpiry = issuedAt + tokens.expires_in * 1000 - 150
   t.mock.timers.setTime(nearExpiry)
   const expiring = await startIncompleteUpload(service.mcpUrl, bearer)

@@ -213,6 +213,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial T27/A18. `npm run benchmark:daemon -- 600 10 review` starts five fresh loopback daemons. For idle measurement, the benchmark selects Review through the private control socket on the fifth daemon, approves a synthetic OAuth request, and verifies an MCP read before and after the interval. The SDK client runs in the benchmark process and is excluded from sampled daemon RSS/CPU. The report includes connection time and both read latencies.
 - The focused test first reported Off when Review was requested. `node --test tests/alpha-cli.test.mjs` passed 7/7 after implementation, and `npm test` passed 19/19 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Ten-minute Review results and broader workloads remain open.
 
+### Revalidate the private state directory during file tools
+
+- Partial S08/S09/T08/T09. The macOS helper now reopens the state directory without following symlinks and checks its approved device and inode, owner, and mode `0700`. It checks the directory again before returning file data, metadata or listings, or before committing a create. The same-volume staging requirement applies to creates.
+- The loopback regression first read a synthetic workspace file after the state directory moved. It now verifies denial of reads, fingerprints, and listings while it is absent, rejection of a different `0700` directory at the old path, and denial after permissions widen. Restoring the original private directory restores the approved read. `npm test` passed 19/19 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Concurrent path and mount stress checks remain open.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
