@@ -13,7 +13,7 @@ function control(socketPath, path, options = {}) {
     const req = request({ socketPath, path, ...requestOptions }, async response => {
       let body = ''
       for await (const chunk of response) body += chunk
-      resolve({ status: response.statusCode, body })
+      resolve({ status: response.statusCode, headers: response.headers, body })
     })
     req.on('error', reject)
     req.end(body)
@@ -270,6 +270,25 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   })
   assert.equal((await fetch(new URL('/activity', service.mcpUrl))).status, 404)
   assert.equal((await control(socket, '/activity')).status, 401)
+  const diagnostics = () => control(socket, '/diagnostics', {
+    headers: { authorization: service.controlAuthorization },
+  })
+  assert.equal((await fetch(new URL('/diagnostics', service.mcpUrl))).status, 404)
+  assert.equal((await control(socket, '/diagnostics')).status, 401)
+  const preview = await diagnostics()
+  assert.equal(preview.status, 200)
+  assert.deepEqual(preview.headers['cache-control'], 'no-store')
+  const report = JSON.parse(preview.body)
+  assert.deepEqual(report.service, { listener: 'loopback', mode: 'review', workspaceSelected: true })
+  assert.deepEqual(report.oauth, { configured: true, activeGrants: 1 })
+  assert.equal(report.activity.available, true)
+  assert.ok(report.activity.events > 0)
+  for (const privateValue of [
+    tokens.access_token, tokens.refresh_token, pairing.code, service.controlAuthorization,
+    service.mcpUrl.href, redirect, workspace, 'fixture-client', 'sample.txt', 'local fixture',
+  ]) {
+    assert.equal(preview.body.includes(privateValue), false)
+  }
   const beforeRestart = await history()
   assert.equal(beforeRestart.status, 200)
   const events = JSON.parse(beforeRestart.body).events

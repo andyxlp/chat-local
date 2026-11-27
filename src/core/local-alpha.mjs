@@ -107,6 +107,24 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
       return json(response, 401, { error: 'AUTH_REQUIRED' })
     }
     if (request.url === '/status' && request.method === 'GET') return json(response, 200, state)
+    if (request.url === '/diagnostics' && request.method === 'GET') {
+      try {
+        const { events, degraded } = store.activity.history()
+        return json(response, 200, {
+          format: 1,
+          service: {
+            listener: 'loopback',
+            mode: state.remoteEnabled ? state.mode : 'off',
+            workspaceSelected: state.workspaceId !== null,
+          },
+          runtime: { node: process.version, platform: process.platform, arch: process.arch },
+          oauth: { configured: Boolean(issuer), activeGrants: store.listGrants().length },
+          activity: { available: true, degraded, events: events.length },
+        })
+      } catch {
+        return json(response, 503, { error: 'DIAGNOSTICS_UNAVAILABLE' })
+      }
+    }
     if (request.url === '/activity' && request.method === 'GET') {
       try {
         return json(response, 200, store.activity.history())

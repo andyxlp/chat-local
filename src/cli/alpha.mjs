@@ -30,9 +30,19 @@ async function readClient() {
   }
 }
 
-const service = await startLocalAlpha(state, { workspace, client: await readClient(), port: Number(portArg) })
+let service
+try {
+  service = await startLocalAlpha(state, { workspace, client: await readClient(), port: Number(portArg) })
+} catch (error) {
+  if (error.code === 'EADDRINUSE') {
+    console.error('ChatLocal startup failed. The loopback port or control socket is in use.')
+  } else {
+    console.error('ChatLocal startup failed. Check the local client registration and directories.')
+  }
+  process.exit(1)
+}
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
-const commands = 'Commands: status, grants, activity, clear-activity, mode off|review|edit, workspace ABSOLUTE_PATH, approve REQUEST CODE, revoke GRANT, quit'
+const commands = 'Commands: status, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace ABSOLUTE_PATH, approve REQUEST CODE, revoke GRANT, quit'
 
 function control(path, payload) {
   return new Promise((resolve, reject) => {
@@ -61,7 +71,10 @@ try {
     if (command === 'quit') break
     try {
       if (['status', 'grants', 'activity'].includes(command)) console.log(await control('/' + command))
-      else if (command === 'clear-activity') console.log(await control('/activity/clear', {}))
+      else if (command === 'diagnostics') {
+        const preview = JSON.parse(await control('/diagnostics'))
+        console.log(JSON.stringify(preview, null, 2))
+      } else if (command === 'clear-activity') console.log(await control('/activity/clear', {}))
       else if (command === 'workspace') {
         console.log(await control('/workspace', { path: line.trim().slice('workspace'.length).trimStart() }))
       } else if (command === 'mode') console.log(await control('/mode', { mode: first }))

@@ -90,6 +90,12 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S16/T14: Unix control enforces a 2 KiB byte cap and strict UTF-8. Oversized declared and chunked control bodies return HTTP 413, malformed JSON returns HTTP 400. MCP enforces the 2 MiB cap in the Node adapter and protocol handler. The HTTP integration test verifies that an oversized declared length is rejected before body transmission.
 - New OAuth authorization starts on `/auth` have a process-local limit of 20 per monotonic 60-second window. The test verifies HTTP 429 with `Retry-After` after malformed authorization starts and then verifies file access with a pre-existing grant. This loopback control does not exercise public-edge rate limiting or all abuse cases.
 
+### Local diagnostics and startup redaction
+
+- `npm test` passed 12/12 on the Phase 1 environment above. `git diff --check` passed. A disposable CLI smoke run verified the `diagnostics` report in Off and Review.
+- Partial P11/F24/R10/S17/T15: the owner console previews JSON with loopback mode, workspace selection status, runtime, and counts for active grants and activity. The integration test confirms that the preview excludes bearer tokens, pairing codes, control credentials, URLs, client IDs, paths, filenames, and content. The MCP listener has no diagnostic route. Reporting stays local.
+- The CLI red test showed that a malformed synthetic registration could appear in an uncaught JSON exception. Startup now reports a controlled error for registration and directories or an occupied port/socket. The green CLI test verifies a nonzero exit and that stderr contains only the controlled registration error. Native copy/export UX and egress capture remain pending.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
