@@ -1,4 +1,6 @@
+#include <dirent.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -42,21 +44,129 @@ static int write_all(int fd, const unsigned char *buffer, size_t size) {
     return 0;
 }
 
+static int safe_name(const char *name) {
+    if (!*name || name[0] == '.' || strlen(name) > 128) return 0;
+    for (const char *p = name; *p; ++p) {
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+              (*p >= '0' && *p <= '9') || *p == '-' || *p == '_' || *p == '.')) return 0;
+    }
+    return 1;
+}
+
+static int allowed_entry(const struct stat *st, dev_t device) {
+    return st->st_dev == device &&
+        (S_ISDIR(st->st_mode) || (S_ISREG(st->st_mode) && st->st_nlink == 1));
+}
+
+static int print_entry(const char *name, const struct stat *st) {
+    return printf("%s\t%c\t%jd\t%jd\n", name, S_ISDIR(st->st_mode) ? 'd' : 'f',
+        (intmax_t)(S_ISDIR(st->st_mode) ? 0 : st->st_size), (intmax_t)st->st_mtimespec.tv_sec) < 0;
+}
+
+static int list_entries(int dir, dev_t device) {
+    int copy = dup(dir);
+    if (copy < 0) return 1;
+    DIR *entries = fdopendir(copy);
+    if (!entries) {
+        close(copy);
+        return 1;
+    }
+    int result = 0;
+    size_t scanned = 0;
+    while (1) {
+        errno = 0;
+        struct dirent *entry = readdir(entries);
+        if (!entry) {
+            result = errno != 0;
+            break;
+        }
+        if (++scanned > 1024) {
+            result = 3;
+            break;
+        }
+        if (!safe_name(entry->d_name)) continue;
+        struct stat st;
+        if (!fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) &&
+            allowed_entry(&st, device) && print_entry(entry->d_name, &st)) {
+            result = 1;
+            break;
+        }
+    }
+    closedir(entries);
+    return result;
+}
+
+static int open_directory(int root, const char *path, dev_t device) {
+    if (!*path) return dup(root);
+    char *part, *rest = strdup(path), *storage = rest;
+    if (!storage) return -1;
+    int directory = dup(root);
+    while (directory >= 0 && (part = strsep(&rest, "/"))) {
+        int child = safe_name(part) ?
+            openat(directory, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+        close(directory);
+        struct stat st;
+        if (child >= 0 && (fstat(child, &st) || st.st_dev != device)) {
+            close(child);
+            child = -1;
+        }
+        directory = child;
+    }
+    free(storage);
+    return directory;
+}
+
+static int same_directory(int root, const char *path, dev_t device, int directory) {
+    int reopened = open_directory(root, path, device);
+    if (reopened < 0) return 0;
+    struct stat before, after;
+    int match = !fstat(directory, &before) && !fstat(reopened, &after) &&
+        before.st_dev == after.st_dev && before.st_ino == after.st_ino;
+    close(reopened);
+    return match;
+}
+
 int main(int argc, char **argv) {
     if (argc != 9) return 1;
     const char *action = argv[1], *root = argv[2], *name = argv[8];
-    if (!*name || name[0] == '.' || strchr(name, '/') || strchr(name, '\\')) return 1;
+    int list = !strcmp(action, "list");
+    int create = !strcmp(action, "create");
+    if (strlen(name) > 512 || (create && !safe_name(name))) return 1;
     struct stat approved = {
         .st_dev = (dev_t)strtoull(argv[3], NULL, 10),
         .st_ino = (ino_t)strtoull(argv[4], NULL, 10)
     };
-    int dir = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (dir < 0 || !same_root(dir, root, &approved)) return 1;
+    int rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+    if (rootfd < 0 || !same_root(rootfd, root, &approved)) return 1;
+    char parent_path[513] = "";
+    if (!list) {
+        const char *slash = strrchr(name, '/');
+        if (slash) {
+            if (slash == name) return 1;
+            memcpy(parent_path, name, (size_t)(slash - name));
+            name = slash + 1;
+        }
+        if (!safe_name(name)) return 1;
+    }
+    int dir = open_directory(rootfd, list ? name : parent_path, approved.st_dev);
+    if (dir < 0) return 1;
+    if (list) {
+        int result = list_entries(dir, approved.st_dev);
+        return same_root(rootfd, root, &approved) &&
+            same_directory(rootfd, name, approved.st_dev, dir) ? result : 1;
+    }
+    if (!strcmp(action, "info")) {
+        struct stat entry;
+        if (fstatat(dir, name, &entry, AT_SYMLINK_NOFOLLOW) ||
+            !allowed_entry(&entry, approved.st_dev) || !same_root(rootfd, root, &approved) ||
+            !same_directory(rootfd, parent_path, approved.st_dev, dir)) return 1;
+        return print_entry(name, &entry);
+    }
     unsigned char buffer[LIMIT + 1];
     if (!strcmp(action, "read")) {
         struct stat listed, before, after;
         if (fstatat(dir, name, &listed, AT_SYMLINK_NOFOLLOW) ||
-            !S_ISREG(listed.st_mode) || listed.st_nlink != 1) return 1;
+            !S_ISREG(listed.st_mode) || !allowed_entry(&listed, approved.st_dev)) return 1;
         int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0 || fstat(fd, &before) || !S_ISREG(before.st_mode) ||
             before.st_ino != listed.st_ino || before.st_dev != listed.st_dev ||
@@ -68,10 +178,11 @@ int main(int argc, char **argv) {
             before.st_mtimespec.tv_nsec != after.st_mtimespec.tv_nsec ||
             fstatat(dir, name, &listed, AT_SYMLINK_NOFOLLOW) ||
             after.st_ino != listed.st_ino || after.st_dev != listed.st_dev || listed.st_nlink != 1 ||
-            !same_root(dir, root, &approved)) return 1;
+            !same_root(rootfd, root, &approved) ||
+            !same_directory(rootfd, parent_path, approved.st_dev, dir)) return 1;
         return write_all(STDOUT_FILENO, buffer, (size_t)size) != 0;
     }
-    if (strcmp(action, "create")) return 1;
+    if (!create) return 1;
     ssize_t size = read_bounded(STDIN_FILENO, buffer);
     if (size < 0) return 1;
     const char *staging = argv[5];
@@ -90,7 +201,7 @@ int main(int argc, char **argv) {
     int success = !write_all(fd, buffer, (size_t)size) && !fsync(fd) &&
         !fstat(fd, &pinned) && !fstatat(stage, temp, &named, AT_SYMLINK_NOFOLLOW) &&
         pinned.st_ino == named.st_ino && pinned.st_dev == named.st_dev && named.st_nlink == 1 &&
-        same_root(stage, staging, &staging_identity) && same_root(dir, root, &approved);
+        same_root(stage, staging, &staging_identity) && same_root(rootfd, root, &approved);
     int result = 1;
     if (success) {
         if (!renameatx_np(stage, temp, dir, name, RENAME_EXCL)) result = 0;

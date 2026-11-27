@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
-import { link, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { connectHarness } from './support/mcp-harness.mjs'
@@ -34,6 +34,12 @@ test('fresh local service keeps remote disabled and control private', async t =>
   assert.equal((await control(socket, '/status', { headers: { ...headers, host: 'example.invalid' } })).status, 403)
   assert.equal((await fetch(new URL('/status', service.mcpUrl))).status, 404)
   assert.equal((await fetch(service.mcpUrl)).status, 401)
+  for (const method of ['tools/list', 'tools/call']) {
+    assert.equal((await fetch(service.mcpUrl, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} }),
+    })).status, 401)
+  }
 })
 
 test('OAuth authorization waits for a matching local approval before issuing a code', async t => {
@@ -43,6 +49,10 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   await mkdir(state, { mode: 0o700 })
   const workspace = join(directory, 'workspace')
   await mkdir(workspace)
+  await mkdir(join(workspace, 'notes'))
+  await writeFile(join(workspace, 'notes', 'nested.txt'), 'first\nlocal fixture in notes\n')
+  await symlink('notes', join(workspace, 'linked-notes'))
+  await writeFile(join(workspace, 'notes', 'credentials.txt'), 'local fixture secret')
   await writeFile(join(workspace, 'sample.txt'), 'local fixture')
   await symlink('sample.txt', join(workspace, 'link.txt'))
   const external = join(directory, 'outside.txt')
@@ -132,6 +142,16 @@ test('OAuth authorization waits for a matching local approval before issuing a c
       ? text.split('\n').find(line => line.startsWith('data: ')).slice(6) : text).result
   }
   assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
+  assert.deepEqual((await call('list_directory', {})).structuredContent.entries.map(entry => entry.name), ['notes', 'sample.txt'])
+  const nested = (await call('read_files', { paths: ['notes/nested.txt', 'linked-notes/nested.txt'] })).structuredContent
+  assert.equal(nested.files[0].content, 'first\nlocal fixture in notes\n')
+  assert.equal(nested.files[1].code, 'FILE_UNAVAILABLE')
+  assert.equal((await call('read_file', { path: 'notes/nested.txt', start_line: 2, end_line: 2 })).content[0].text,
+    'local fixture in notes')
+  assert.equal((await call('get_file_info', { path: 'notes' })).structuredContent.type, 'directory')
+  assert.equal((await call('get_file_info', { path: 'notes/credentials.txt' })).isError, true)
+  assert.deepEqual((await call('search_files', { query: 'local fixture' })).structuredContent.entries
+    .map(entry => entry.path), ['notes/nested.txt', 'sample.txt'])
   const { client } = await connectHarness({ url: service.mcpUrl, authorization: 'Bearer ' + tokens.access_token })
   try {
     assert.equal((await client.callTool({ name: 'read_file', arguments: { path: 'sample.txt' } })).content[0].text,
@@ -150,7 +170,33 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(race.filter(result => result.structuredContent.code === 'VERSION_CONFLICT').length, 1)
   assert.equal((await call('write_file', { path: 'sample.txt', content: 'overwrite' })).structuredContent.code,
     'VERSION_CONFLICT')
-  assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), 'local fixture')
+  const expected_sha256 = createHash('sha256').update('local fixture').digest('hex')
+  const edit = { path: 'sample.txt', expected_sha256, old_text: 'fixture', new_text: 'edit' }
+  assert.equal((await call('edit_file', { ...edit, preview: true })).content[0].text, 'local edit')
+  assert.equal((await call('edit_file', { ...edit, old_text: 'absent', preview: true })).structuredContent.code,
+    'EDIT_NOT_UNIQUE')
+  assert.equal((await call('edit_file', edit)).structuredContent.code, 'REPLACEMENT_UNAVAILABLE')
+  assert.equal((await call('write_file', {
+    path: 'sample.txt', content: 'replaced', expected_sha256,
+  })).structuredContent.code, 'REPLACEMENT_UNAVAILABLE')
+  await writeFile(join(workspace, 'sample.txt'), 'changed by owner')
+  assert.equal((await call('edit_file', { ...edit, preview: true })).structuredContent.code, 'VERSION_CONFLICT')
+  assert.equal((await call('write_file', {
+    path: 'sample.txt', content: 'replaced', expected_sha256,
+  })).structuredContent.code, 'VERSION_CONFLICT')
+  assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), 'changed by owner')
+  await writeFile(join(workspace, 'sample.txt'), 'local fixture')
+  assert.equal((await call('write_files', { files: [
+    { path: 'must-not-create.txt', content: 'no side effects' }, { path: '.env', content: 'denied' },
+  ] })).structuredContent.code, 'INVALID_BATCH')
+  await assert.rejects(readFile(join(workspace, 'must-not-create.txt')), { code: 'ENOENT' })
+  const batch = (await call('write_files', { files: [
+    { path: 'batch.txt', content: 'created' }, { path: 'sample.txt', content: 'conflict' },
+  ] })).structuredContent.files
+  assert.ok(batch[0].sha256)
+  assert.equal(batch[1].code, 'VERSION_CONFLICT')
+  assert.equal(await readFile(join(workspace, 'batch.txt'), 'utf8'), 'created')
+  assert.equal((await call('list_directory', { limit: 1 })).structuredContent.next_offset, 1)
   assert.equal((await post('/mode', { mode: 'review' })).status, 204)
   assert.equal((await call('write_file', { path: 'review.txt', content: 'denied' })).structuredContent.code,
     'POLICY_DENIED')
@@ -161,6 +207,14 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await fetch(service.mcpUrl, { headers: bearer })).status, 403)
   assert.equal((await post('/mode', { mode: 'review' })).status, 204)
   assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
+  const moved = join(directory, 'moved-workspace')
+  await rename(workspace, moved)
+  await mkdir(workspace)
+  await writeFile(join(workspace, 'sample.txt'), 'replacement root')
+  assert.equal((await call('read_file', { path: 'sample.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
+  assert.equal((await call('list_directory', {})).structuredContent.code, 'FILE_UNAVAILABLE')
+  await rm(workspace, { recursive: true, force: true })
+  await rename(moved, workspace)
   response = await token('refresh_token', { refresh_token: tokens.refresh_token })
   assert.equal(response.status, 200, await response.clone().text())
   const rotated = await response.json()

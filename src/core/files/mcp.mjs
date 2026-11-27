@@ -1,15 +1,104 @@
 import { createHash } from 'node:crypto'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotocol/server'
-import { WorkspaceConflict } from './workspace.mjs'
+import { WorkspaceConflict, WorkspaceLimit } from './workspace.mjs'
 import { workspaceDenial } from '../policy/workspace.mjs'
 
-const path = { type: 'string', minLength: 1, maxLength: 128 }
-const schema = fields => fromJsonSchema({
-  type: 'object', additionalProperties: false, required: Object.keys(fields), properties: fields,
+const path = { type: 'string', minLength: 1, maxLength: 512 }
+const schema = (fields, required = Object.keys(fields)) => fromJsonSchema({
+  type: 'object', additionalProperties: false, required, properties: fields,
 })
+const byteLimit = 256 * 1024
+const text = { type: 'string', maxLength: byteLimit }
+const expected_sha256 = { type: 'string', pattern: '^[a-fA-F0-9]{64}$' }
+const writeFields = { path, content: text, expected_sha256 }
+const requiredWriteFields = ['path', 'content']
+const array = items => ({ type: 'array', items, minItems: 1, maxItems: 25 })
+const integer = { type: 'integer', minimum: 0, maximum: byteLimit }
+const ranges = {
+  start_line: { ...integer, minimum: 1 }, end_line: { ...integer, minimum: 1 },
+  offset: integer, limit: { ...integer, minimum: 1 },
+}
 const failure = code => ({ isError: true, content: [{ type: 'text', text: code }], structuredContent: { code } })
+const pageFields = {
+  offset: { type: 'integer', minimum: 0, maximum: 1024 },
+  limit: { type: 'integer', minimum: 1, maximum: 100 },
+}
+const result = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data })
+const page = (entries, { offset = 0, limit = 50 }) => ({
+  entries: entries.slice(offset, offset + limit),
+  next_offset: offset + limit < entries.length ? offset + limit : null,
+})
 const hash = content => createHash('sha256').update(content).digest('hex')
+
+function selectRange(content, args) {
+  const { start_line, end_line, offset, limit } = args
+  if (start_line !== undefined || end_line !== undefined) {
+    if (offset !== undefined || limit !== undefined || (end_line ?? Infinity) < (start_line ?? 1)) {
+      throw new RangeError('Invalid text range')
+    }
+    return content.split(/(?<=\n)/u).slice((start_line ?? 1) - 1, end_line).join('').replace(/\r?\n$/, '')
+  }
+  if (offset === undefined && limit === undefined) return content
+  const bytes = Buffer.from(content)
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+    .decode(bytes.subarray(offset ?? 0, (offset ?? 0) + (limit ?? byteLimit)))
+}
+
+async function search(workspace, args, signal) {
+  const matches = []
+  let scanned = 0
+  let files = 0
+  let truncated = false
+  async function walk(name, entry, depth) {
+    signal.throwIfAborted()
+    if (++scanned > 512 || depth > 20 || matches.length >= 1024) {
+      truncated = true
+      return
+    }
+    if (!entry || entry.type === 'directory') {
+      for (const child of await workspace.list(name, signal)) {
+        await walk(name ? name + '/' + child.name : child.name, child, depth + 1)
+        if (truncated) break
+      }
+    } else if (entry.size <= byteLimit) {
+      if (++files > 128) {
+        truncated = true
+        return
+      }
+      let content
+      try {
+        content = await workspace.read(name, signal)
+      } catch {
+        signal.throwIfAborted()
+        return
+      }
+      if (content.includes('\0')) return
+      const lines = content.split(/\r?\n/)
+      for (const [index, line] of lines.entries()) {
+        if (line.includes(args.query)) matches.push({ path: name, line: index + 1, text: line.trim().slice(0, 200) })
+        if (matches.length >= 1024) {
+          truncated = true
+          break
+        }
+      }
+    }
+  }
+  const base = args.path === '.' ? '' : (args.path ?? '')
+  await walk(base, base ? await workspace.info(base, signal) : null, 0)
+  return { ...page(matches, args), truncated }
+}
+
+async function write(workspace, args, signal) {
+  if (args.expected_sha256 !== undefined) {
+    const content = await workspace.read(args.path, signal)
+    if (hash(content) !== args.expected_sha256.toLowerCase()) return failure('VERSION_CONFLICT')
+    return failure('REPLACEMENT_UNAVAILABLE')
+  }
+  await workspace.create(args.path, args.content, signal)
+  return { content: [{ type: 'text', text: 'Created file' }],
+    structuredContent: { sha256: hash(args.content), size: Buffer.byteLength(args.content) } }
+}
 
 export function workspaceHandler(workspace, grant, state, pauseSignal) {
   return toNodeHandler(createMcpHandler(() => {
@@ -20,27 +109,112 @@ export function workspaceHandler(workspace, grant, state, pauseSignal) {
       })
       if (denial) return failure(denial)
       try {
-        const signal = extra.signal ? AbortSignal.any([extra.signal, pauseSignal]) : pauseSignal
+        const signals = [pauseSignal, AbortSignal.timeout(Math.max(0, Math.min(8000, grant.expiresAt - Date.now())))]
+        if (extra.signal) signals.push(extra.signal)
+        const signal = AbortSignal.any(signals)
         signal.throwIfAborted()
-        return await operation(args, signal)
+        const outcome = await operation(args, signal)
+        signal.throwIfAborted()
+        if (Date.now() >= grant.expiresAt) return failure('REVOKED')
+        return outcome
       } catch (error) {
-        return failure(error instanceof WorkspaceConflict ? 'VERSION_CONFLICT' : 'FILE_UNAVAILABLE')
+        if (error instanceof WorkspaceConflict) return failure('VERSION_CONFLICT')
+        if (error instanceof RangeError) return failure('INVALID_RANGE')
+        if (error instanceof WorkspaceLimit) return failure('LIMIT_EXCEEDED')
+        return failure('FILE_UNAVAILABLE')
       }
     }
     server.registerTool('read_file', {
-      description: 'Read a bounded UTF-8 file directly inside the approved workspace.',
-      inputSchema: schema({ path }), annotations: { readOnlyHint: true },
+      description: 'Read a bounded UTF-8 file with optional line or byte range.',
+      inputSchema: schema({ path, ...ranges }, ['path']), annotations: { readOnlyHint: true },
     }, gate('read', async (args, signal) => {
       const content = await workspace.read(args.path, signal)
-      return { content: [{ type: 'text', text: content }], structuredContent: { sha256: hash(content) } }
+      return { content: [{ type: 'text', text: selectRange(content, args) }],
+        structuredContent: { sha256: hash(content), size: Buffer.byteLength(content), encoding: 'utf-8' } }
     }))
+    server.registerTool('read_files', {
+      description: 'Read a bounded batch of approved UTF-8 files. Results follow input order.',
+      inputSchema: schema({ paths: array(path) }), annotations: { readOnlyHint: true },
+    }, gate('read', async ({ paths }, signal) => {
+      const files = []
+      let bytes = 0
+      for (const path of paths) {
+        let file
+        try {
+          const content = await workspace.read(path, signal)
+          file = { content, sha256: hash(content) }
+        } catch {
+          signal.throwIfAborted()
+          file = { code: 'FILE_UNAVAILABLE' }
+        }
+        bytes += Buffer.byteLength(JSON.stringify(file))
+        if (bytes > 128 * 1024) return failure('LIMIT_EXCEEDED')
+        files.push(file)
+      }
+      return result({ files })
+    }))
+    server.registerTool('list_directory', {
+      description: 'List approved entries with pagination.',
+      inputSchema: schema({ path, ...pageFields }, []), annotations: { readOnlyHint: true },
+    }, gate('read', async (args, signal) => result(page(await workspace.list(args.path === '.' ? '' : (args.path ?? ''), signal), args))))
+    server.registerTool('get_file_info', {
+      description: 'Return size, type, and modification time for an approved path.',
+      inputSchema: schema({ path }), annotations: { readOnlyHint: true },
+    }, gate('read', async (args, signal) => result(await workspace.info(args.path, signal))))
+    server.registerTool('search_files', {
+      description: 'Search approved UTF-8 text for a literal query with bounded recursive traversal.',
+      inputSchema: schema({ path, query: { type: 'string', minLength: 1, maxLength: 256 }, ...pageFields }, ['query']),
+      annotations: { readOnlyHint: true },
+    }, gate('read', async (args, signal) => result(await search(workspace, args, signal))))
     server.registerTool('write_file', {
-      description: 'Create a new UTF-8 file inside the approved workspace.',
-      inputSchema: schema({ path, content: { type: 'string', maxLength: 256 * 1024 } }),
-      annotations: { readOnlyHint: false, destructiveHint: false },
+      description: 'Create a new UTF-8 file. Existing paths require a matching hash and supported replacement.',
+      inputSchema: schema(writeFields, requiredWriteFields),
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    }, gate('write', (args, signal) => write(workspace, args, signal)))
+    server.registerTool('write_files', {
+      description: 'Create multiple files after preflight. Returns per-file outcomes and can partially succeed.',
+      inputSchema: schema({ files: array({
+        type: 'object', additionalProperties: false, required: requiredWriteFields, properties: writeFields,
+      }) }),
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    }, gate('write', async ({ files }, signal) => {
+      const seen = new Set()
+      for (const file of files) {
+        const key = file.path.toLowerCase()
+        if (seen.has(key) || !workspace.canCreate(file.path) || Buffer.byteLength(file.content) > byteLimit) {
+          return failure('INVALID_BATCH')
+        }
+        seen.add(key)
+      }
+      const outcomes = []
+      for (const file of files) {
+        signal.throwIfAborted()
+        try {
+          const response = await write(workspace, file, signal)
+          outcomes.push(response.structuredContent)
+        } catch (error) {
+          outcomes.push({ code: error instanceof WorkspaceConflict ? 'VERSION_CONFLICT' : 'FILE_UNAVAILABLE' })
+        }
+      }
+      return result({ files: outcomes })
+    }))
+    server.registerTool('edit_file', {
+      description: 'Preview an exact unique edit against a verified SHA-256. In-place commit requires safe replacement.',
+      inputSchema: schema({
+        path, expected_sha256, old_text: { ...text, minLength: 1 }, new_text: text,
+        preview: { type: 'boolean' },
+      }, ['path', 'expected_sha256', 'old_text', 'new_text']),
+      annotations: { readOnlyHint: false, destructiveHint: true },
     }, gate('write', async (args, signal) => {
-      await workspace.create(args.path, args.content, signal)
-      return { content: [{ type: 'text', text: 'Created file' }], structuredContent: { sha256: hash(args.content) } }
+      const content = await workspace.read(args.path, signal)
+      if (hash(content) !== args.expected_sha256.toLowerCase()) return failure('VERSION_CONFLICT')
+      const start = content.indexOf(args.old_text)
+      if (start < 0 || content.indexOf(args.old_text, start + 1) >= 0) return failure('EDIT_NOT_UNIQUE')
+      const updated = content.slice(0, start) + args.new_text + content.slice(start + args.old_text.length)
+      const size = Buffer.byteLength(updated)
+      if (size > byteLimit) return failure('LIMIT_EXCEEDED')
+      if (args.preview !== true) return failure('REPLACEMENT_UNAVAILABLE')
+      return { content: [{ type: 'text', text: updated }], structuredContent: { sha256: hash(updated), size } }
     }))
     return server
   }, { legacy: 'stateless', maxRequestBodySize: 2 * 1024 * 1024 }))

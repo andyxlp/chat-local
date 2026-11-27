@@ -10,6 +10,19 @@ const safeName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const secretName = /^(?:id_(?:rsa|dsa|ed25519|ecdsa)(?:\.|$)|authorized_keys$)|(?:password|secret|credential|token|keychain)|\.(?:env|pem|key|p12|pfx|kdbx)$/i
 
 export class WorkspaceConflict extends Error {}
+export class WorkspaceLimit extends Error {}
+
+function visibleName(name) {
+  return safeName.test(name) && !secretName.test(name) &&
+    !/^(?:Library|node_modules)$/i.test(name)
+}
+
+function decodeEntries(buffer) {
+  return buffer.toString().split('\n').filter(Boolean).map(line => {
+    const [name, kind, size, modified] = line.split('\t')
+    return { name, type: kind === 'd' ? 'directory' : 'file', size: Number(size), modified: Number(modified) }
+  }).filter(entry => visibleName(entry.name))
+}
 
 export async function openWorkspace(path, stateDirectory) {
   const root = await realpath(path)
@@ -25,7 +38,11 @@ export async function openWorkspace(path, stateDirectory) {
   const rootArgs = [root, String(identity.dev), String(identity.ino)]
   const args = [...rootArgs, state, String(stagingIdentity.dev), String(stagingIdentity.ino)]
   const run = (action, name, content, signal) => {
-    if (!safeName.test(name) || secretName.test(name)) throw new Error('File unavailable')
+    const parts = name.split('/')
+    if (!(action === 'list' && name === '') &&
+        (parts.length > 20 || !parts.every(visibleName) || (action === 'create' && parts.length !== 1))) {
+      throw new Error('File unavailable')
+    }
     const input = Buffer.from(content)
     if (input.length > limit) throw new Error('File too large')
     return new Promise((resolve, reject) => {
@@ -43,6 +60,7 @@ export async function openWorkspace(path, stateDirectory) {
       child.on('error', reject)
       child.on('close', code => {
         if (code === 2 && action === 'create') reject(new WorkspaceConflict('File already exists'))
+        else if (code === 3) reject(new WorkspaceLimit('Directory scan limit reached'))
         else if (code !== 0 || size > limit) reject(new Error('File unavailable'))
         else resolve(Buffer.concat(chunks))
       })
@@ -50,7 +68,16 @@ export async function openWorkspace(path, stateDirectory) {
     })
   }
   return {
+    canCreate: visibleName,
     id: createHash('sha256').update(JSON.stringify(rootArgs)).digest('hex'),
+    async list(name, signal) {
+      return decodeEntries(await run('list', name, '', signal)).sort((a, b) => a.name < b.name ? -1 : Number(a.name > b.name))
+    },
+    async info(name, signal) {
+      const [entry] = decodeEntries(await run('info', name, '', signal))
+      if (!entry) throw new Error('File unavailable')
+      return entry
+    },
     async read(name, signal) {
       return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
         .decode(await run('read', name, '', signal))

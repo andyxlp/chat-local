@@ -1,6 +1,6 @@
 # Delivery status and decisions
 
-Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness and a working loopback development alpha for OAuth-authorized file reads and creates. Full G1 verification, the native app, and the installer are pending. Product acceptance gates remain NOT RUN except for owner-deferred items.
+Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness and a working loopback development alpha for OAuth-authorized file reads, listing, search, metadata, creation, and edit previews. Full G1 verification, the native app, and the installer are pending. Product acceptance gates remain NOT RUN except for owner-deferred items.
 
 ## Engineering decisions (initial, confirm in Phase 0)
 | Decision | Rationale / status |
@@ -29,7 +29,7 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 |---|---|---|
 | Specification/handoff | COMPLETE (documentation only) | README, AGENTS, linked docs and reference snapshot |
 | 0 Discovery/baseline | PASS (G0, synthetic scope) | See evidence below |
-| 1 Secure foundation | IN PROGRESS | Loopback alpha works for synthetic read/create. Full G1 remains open. |
+| 1 Secure foundation | IN PROGRESS | Loopback file tools tested. In-place replacement and full G1 remain open. |
 | 2 Execution/parity | NOT STARTED | — |
 | 3 Connectivity | NOT STARTED | — |
 | 4 Desktop | NOT STARTED | — |
@@ -56,7 +56,13 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Auth uses a pinned `oidc-provider` dependency, a private SQLite DB with hashed record keys, and single-use approvals held in memory. Defaults are Off and Review. The local API rejects browser origins and checks Host plus owner-held control credential. Documented CLI is for local synthetic development.
 - `npm audit --ignore-scripts` reported zero known vulnerabilities at test time. Full abuse, expiry, concurrent refresh, revoke-during-stream, filesystem race and third-party review evidence remain pending.
 
-G1 remains open. Existing-file replacement and edit operations stay disabled pending a conflict-safe design against concurrent local changes. Workspace tools currently permit direct-child filenames only. Creates require same-volume owner-private staging. Remaining work includes full file-tool coverage, audit history, complete negative/security tests, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
+### Workspace file tools
+
+- `npm test` rebuilt the macOS helper and passed 10/10, including new assertions in the authenticated MCP integration test. `git diff --check` passed. Fixtures verify nested reads, line ranges, per-file batch read outcomes, search filtering, list pagination, directory metadata, unchanged originals after hash conflicts, batch write preflight and partial outcomes, unauthorized tool list/call rejection, and refusal after a workspace root replacement.
+- Partial F01–F08/T02/T08–T10/T17. Nested paths use descriptor-relative walks and root/parent identity checks. Creates remain limited to direct children with same-volume private staging. List scans at most 1,024 directory entries per directory. Recursive search caps depth at 20, scans at most 512 entries and reads at most 128 files. Read batches cap serialized item payload at 128 KiB. UTF-8 is the supported alpha encoding. Pagination offsets refer to the workspace observed on each call.
+- F03/F05 in-place commits remain blocked. The available macOS rename operations can publish to an absent name or swap names atomically. They provide no expected-inode or expected-content predicate. Separate hash validation followed by rename leaves a race with uncoordinated local writers. Matching hashes permit read-only previews and stale hashes produce `VERSION_CONFLICT`. [Apple XNU rename documentation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2)
+
+G1 remains open. Remaining evidence includes concurrent path and mount races, token expiry/concurrency cases, cancellation of in-flight work, audit history, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.
