@@ -286,6 +286,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S17/T14/T15/T18. Synthetic markers in malformed JSON, invalid batch-write arguments, and a missing path are excluded from the corresponding MCP errors. Both supported protocol revisions reject the invalid batch without writing a file. The marker is also absent from owner-only activity. These checks cover the exercised routes and inputs, with no production runtime changes.
 - `node --test tests/local-alpha.test.mjs` passed 3/3, `npm test` passed 29/29, and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Future command and provider diagnostics remain unverified.
 
+### Validate persisted workspace grant bindings
+
+- Partial S05/S06/S16/S20/T05. At startup, write, lookup, and owner listing, the OAuth store validates workspace grant IDs against the stored record and family keys. It also checks the workspace identifier, supported capability set, and numeric expiry. Valid older records without a client label remain usable and still resolve client identity through the OAuth grant.
+- The store regression first accepted a string expiry inside valid JSON. It now verifies that string expiry, unsupported capabilities, and a mismatched grant ID all fail closed on live lookup and on restart. The test verifies that startup rejection preserves the record and that a repaired legacy fixture opens again. `node --test tests/oauth-store.test.mjs` passed 4/4 and `npm test` passed 30/30 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Validation covers ChatLocal binding fields and does not authenticate the entire database against a same-user writer.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

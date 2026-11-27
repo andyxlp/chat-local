@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { openOAuthStore } from '../src/core/auth/store.mjs'
+import { openOAuthStore, OAuthStateUnavailable } from '../src/core/auth/store.mjs'
 
 test('OAuth adapter persists atomic consumption and family revocation across restart', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-oauth-')
@@ -27,6 +27,56 @@ test('OAuth adapter persists atomic consumption and family revocation across res
     assert.equal(await new store.Adapter('RefreshToken').find('old'), undefined)
   } finally {
     store.close()
+  }
+})
+
+test('workspace grant records fail closed when a stored binding has invalid shape or identity', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-grant-integrity-')
+  t.after(() => rm(directory, { force: true, recursive: true }))
+  const path = join(directory, 'oauth.sqlite')
+  const grantId = 'synthetic-workspace-grant-id'
+  const grant = { grantId, workspaceId: 'a'.repeat(64), capabilities: ['read'], expiresAt: Date.now() + 60_000 }
+  const initial = openOAuthStore(path)
+  try {
+    await new initial.Adapter('WorkspaceGrant').upsert(grantId, grant, 60)
+    assert.deepEqual(initial.listGrants(), [grant])
+  } finally {
+    initial.close()
+  }
+  for (const change of [
+    { expiresAt: String(grant.expiresAt) },
+    { capabilities: ['read', 'unexpected'] },
+    { grantId: 'unrelated-workspace-grant' },
+  ]) {
+    const live = openOAuthStore(path)
+    const fixture = new DatabaseSync(path)
+    const update = fixture.prepare("UPDATE oauth_records SET payload = ? WHERE model = 'WorkspaceGrant'")
+    const invalid = JSON.stringify({ ...grant, ...change })
+    try {
+      try {
+        update.run(invalid)
+        const adapter = new live.Adapter('WorkspaceGrant')
+        await assert.rejects(adapter.find(grantId))
+        assert.throws(live.listGrants)
+      } finally {
+        live.close()
+      }
+      assert.throws(() => {
+        const unexpected = openOAuthStore(path)
+        unexpected.close()
+      }, OAuthStateUnavailable)
+      assert.equal(fixture.prepare("SELECT payload FROM oauth_records WHERE model = 'WorkspaceGrant'").get().payload,
+        invalid)
+    } finally {
+      update.run(JSON.stringify(grant))
+      fixture.close()
+    }
+  }
+  const recovered = openOAuthStore(path)
+  try {
+    assert.deepEqual(await new recovered.Adapter('WorkspaceGrant').find(grantId), grant)
+  } finally {
+    recovered.close()
   }
 })
 

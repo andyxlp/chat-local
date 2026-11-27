@@ -7,6 +7,18 @@ const digest = value => createHash('sha256').update(value).digest('hex')
 
 export class OAuthStateUnavailable extends Error {}
 
+function validateWorkspaceGrant(grant, id, familyId) {
+  const capabilities = grant?.capabilities
+  if (!grant || typeof grant.grantId !== 'string' || !/^[a-zA-Z0-9_-]{20,256}$/.test(grant.grantId) ||
+      id !== familyId || digest(grant.grantId) !== id || typeof grant.workspaceId !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(grant.workspaceId) || !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt <= 0 ||
+      !Array.isArray(capabilities) || capabilities[0] !== 'read' ||
+      (capabilities.length !== 1 && (capabilities.length !== 2 || capabilities[1] !== 'write')) ||
+      (grant.clientId !== undefined && (typeof grant.clientId !== 'string' || !grant.clientId))) {
+    throw new Error('Workspace grant binding is invalid')
+  }
+}
+
 export function openOAuthStore(path, onGrantRevoked = () => {}) {
   let db
   try {
@@ -39,10 +51,20 @@ function initializeStore(db, onGrantRevoked) {
     LIMIT 1
   `).get()
   if (invalidPayload) throw new Error('OAuth record payload is invalid')
+  const select = 'SELECT id, grant_id, payload, consumed FROM oauth_records'
+  const decode = (row, model) => {
+    if (!row) return undefined
+    const payload = JSON.parse(row.payload)
+    if (model === 'WorkspaceGrant') validateWorkspaceGrant(payload, row.id, row.grant_id)
+    if (row.consumed !== null) payload.consumed = row.consumed
+    return payload
+  }
+  const bindings = `${select} WHERE model = 'WorkspaceGrant'`
+  for (const row of db.prepare(bindings).iterate()) decode(row, 'WorkspaceGrant')
   const activity = openActivity(db)
-  const find = db.prepare('SELECT payload, consumed FROM oauth_records WHERE model = ? AND id = ? AND expires > ?')
-  const findUid = db.prepare('SELECT payload, consumed FROM oauth_records WHERE model = ? AND uid = ? AND expires > ?')
-  const findUserCode = db.prepare('SELECT payload, consumed FROM oauth_records WHERE model = ? AND user_code = ? AND expires > ?')
+  const find = db.prepare(`${select} WHERE model = ? AND id = ? AND expires > ?`)
+  const findUid = db.prepare(`${select} WHERE model = ? AND uid = ? AND expires > ?`)
+  const findUserCode = db.prepare(`${select} WHERE model = ? AND user_code = ? AND expires > ?`)
   const sweep = db.prepare('DELETE FROM oauth_records WHERE expires <= ?')
   const count = db.prepare('SELECT count(*) AS total FROM oauth_records')
   const put = db.prepare(`
@@ -51,16 +73,10 @@ function initializeStore(db, onGrantRevoked) {
     ON CONFLICT (model, id) DO UPDATE SET payload = excluded.payload, expires = excluded.expires,
       grant_id = excluded.grant_id, uid = excluded.uid, user_code = excluded.user_code
   `)
-  const listBindings = db.prepare("SELECT payload FROM oauth_records WHERE model = 'WorkspaceGrant' AND expires > ?")
+  const listBindings = db.prepare(`${bindings} AND expires > ?`)
   const remove = db.prepare('DELETE FROM oauth_records WHERE model = ? AND id = ?')
   const consume = db.prepare('UPDATE oauth_records SET consumed = ? WHERE model = ? AND id = ? AND consumed IS NULL AND expires > ?')
   const revoke = db.prepare("DELETE FROM oauth_records WHERE grant_id = ? OR (model = 'Grant' AND id = ?)")
-  const decode = row => {
-    if (!row) return undefined
-    const payload = JSON.parse(row.payload)
-    if (row.consumed !== null) payload.consumed = row.consumed
-    return payload
-  }
 
   class Adapter {
     constructor(model) { this.model = model }
@@ -69,6 +85,7 @@ function initializeStore(db, onGrantRevoked) {
       const time = now()
       const key = digest(id)
       if (!Number.isSafeInteger(expiresIn) || expiresIn <= 0) throw new Error('Invalid OAuth record lifetime')
+      if (this.model === 'WorkspaceGrant') validateWorkspaceGrant(payload, key, key)
       db.exec('BEGIN IMMEDIATE')
       try {
         sweep.run(time)
@@ -86,9 +103,9 @@ function initializeStore(db, onGrantRevoked) {
       }
     }
 
-    async find(id) { return decode(find.get(this.model, digest(id), now())) }
-    async findByUid(uid) { return decode(findUid.get(this.model, digest(uid), now())) }
-    async findByUserCode(code) { return decode(findUserCode.get(this.model, digest(code), now())) }
+    async find(id) { return decode(find.get(this.model, digest(id), now()), this.model) }
+    async findByUid(uid) { return decode(findUid.get(this.model, digest(uid), now()), this.model) }
+    async findByUserCode(code) { return decode(findUserCode.get(this.model, digest(code), now()), this.model) }
     async destroy(id) { remove.run(this.model, digest(id)) }
 
     async consume(id) {
@@ -107,7 +124,7 @@ function initializeStore(db, onGrantRevoked) {
   return {
     Adapter,
     activity,
-    listGrants: () => listBindings.all(now()).map(row => JSON.parse(row.payload)),
+    listGrants: () => listBindings.all(now()).map(row => decode(row, 'WorkspaceGrant')),
     close: () => db.close(),
   }
 }
