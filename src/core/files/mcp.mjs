@@ -185,7 +185,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       inputSchema: schema({ path, ...pageFields }, []), annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => result(page(await workspace.list(args.path === '.' ? '' : (args.path ?? ''), signal), args)))
     register('get_file_info', {
-      description: 'Return approved metadata. Request include_sha256 for a regular file up to 256 KiB.',
+      description: 'Return approved metadata. Use . for the workspace root. Request include_sha256 for a regular file up to 256 KiB.',
       inputSchema: schema({ path, include_sha256: { type: 'boolean' } }, ['path']),
       annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => result(await workspace.info(args.path, signal, args.include_sha256)))

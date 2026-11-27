@@ -23,13 +23,14 @@ function visibleName(name) {
   return !secretName.test(normalized) && !protectedDirectory(normalized)
 }
 
-function decodeEntries(buffer) {
+function decodeEntries(buffer, allowRoot = false) {
   return buffer.toString().split('\n').filter(Boolean).map(line => {
-    const [name, kind, size, modified, sha256] = line.split('\t')
+    const [name, kind, size, modified, created, sha256] = line.split('\t')
     const entry = { name, type: kind === 'd' ? 'directory' : 'file', size: Number(size), modified: Number(modified) }
+    if (created !== undefined) entry.created = Number(created)
     if (sha256) entry.sha256 = sha256
     return entry
-  }).filter(entry => visibleName(entry.name))
+  }).filter(entry => visibleName(entry.name) || (allowRoot && entry.name === '.' && entry.type === 'directory'))
 }
 
 export async function openWorkspace(path, stateDirectory) {
@@ -48,7 +49,8 @@ export async function openWorkspace(path, stateDirectory) {
   const args = [...rootArgs, state, String(stagingIdentity.dev), String(stagingIdentity.ino)]
   const run = (action, name, content, signal) => {
     const parts = name.split('/')
-    if (!(action === 'list' && name === '') &&
+    const rootRequest = (action === 'list' && name === '') || (action === 'info' && name === '.')
+    if (!rootRequest &&
         (Buffer.byteLength(name) > 512 || parts.length > 20 || !parts.every(visibleName) || (action === 'create' && parts.length !== 1))) {
       throw new Error('File unavailable')
     }
@@ -83,7 +85,8 @@ export async function openWorkspace(path, stateDirectory) {
       return decodeEntries(await run('list', name, '', signal)).sort((a, b) => a.name < b.name ? -1 : Number(a.name > b.name))
     },
     async info(name, signal, includeHash = false) {
-      const [entry] = decodeEntries(await run(includeHash ? 'fingerprint' : 'info', name, '', signal))
+      const output = await run(includeHash ? 'fingerprint' : 'info', name, '', signal)
+      const [entry] = decodeEntries(output, name === '.' && !includeHash)
       if (!entry || (includeHash && !entry.sha256)) throw new Error('File unavailable')
       return entry
     },

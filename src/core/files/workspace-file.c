@@ -69,10 +69,13 @@ static int allowed_entry(const struct stat *st, dev_t device) {
         (S_ISDIR(st->st_mode) || (S_ISREG(st->st_mode) && st->st_nlink == 1));
 }
 
-static int print_entry(const char *name, const struct stat *st, const char *sha256) {
-    return printf("%s\t%c\t%jd\t%jd%s%s\n", name, S_ISDIR(st->st_mode) ? 'd' : 'f',
-        (intmax_t)(S_ISDIR(st->st_mode) ? 0 : st->st_size), (intmax_t)st->st_mtimespec.tv_sec,
-        sha256 ? "\t" : "", sha256 ? sha256 : "") < 0;
+static int print_entry(const char *name, const struct stat *st, int include_birthtime, const char *sha256) {
+    int directory = S_ISDIR(st->st_mode);
+    if (printf("%s\t%c\t%jd\t%jd", name, directory ? 'd' : 'f',
+        (intmax_t)(directory ? 0 : st->st_size), (intmax_t)st->st_mtimespec.tv_sec) < 0) return 1;
+    if (include_birthtime && printf("\t%jd", (intmax_t)st->st_birthtimespec.tv_sec) < 0) return 1;
+    if (sha256 && printf("\t%s", sha256) < 0) return 1;
+    return putchar('\n') == EOF;
 }
 
 static int list_entries(int dir, dev_t device) {
@@ -99,7 +102,7 @@ static int list_entries(int dir, dev_t device) {
         if (!safe_name(entry->d_name)) continue;
         struct stat st;
         if (!fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) &&
-            allowed_entry(&st, device) && print_entry(entry->d_name, &st, NULL)) {
+            allowed_entry(&st, device) && print_entry(entry->d_name, &st, 0, NULL)) {
             result = 1;
             break;
         }
@@ -143,6 +146,8 @@ int main(int argc, char **argv) {
     const char *action = argv[1], *root = argv[2], *name = argv[8];
     int list = !strcmp(action, "list");
     int create = !strcmp(action, "create");
+    int info = !strcmp(action, "info");
+    int root_info = info && !strcmp(name, ".");
     if (strlen(name) > 512 || (create && !safe_name(name))) return 1;
     struct stat approved = {
         .st_dev = (dev_t)strtoull(argv[3], NULL, 10),
@@ -158,7 +163,7 @@ int main(int argc, char **argv) {
     int stage = open(staging, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
     if (stage < 0 || !same_private_state(stage, staging, &staging_identity)) return 1;
     char parent_path[513] = "";
-    if (!list) {
+    if (!list && !root_info) {
         const char *slash = strrchr(name, '/');
         if (slash) {
             if (slash == name) return 1;
@@ -175,13 +180,14 @@ int main(int argc, char **argv) {
             same_directory(rootfd, name, approved.st_dev, dir) &&
             same_private_state(stage, staging, &staging_identity) ? result : 1;
     }
-    if (!strcmp(action, "info")) {
+    if (info) {
         struct stat entry;
-        if (fstatat(dir, name, &entry, AT_SYMLINK_NOFOLLOW) ||
+        int status = root_info ? fstat(dir, &entry) : fstatat(dir, name, &entry, AT_SYMLINK_NOFOLLOW);
+        if (status ||
             !allowed_entry(&entry, approved.st_dev) || !same_root(rootfd, root, &approved) ||
             !same_directory(rootfd, parent_path, approved.st_dev, dir) ||
             !same_private_state(stage, staging, &staging_identity)) return 1;
-        return print_entry(name, &entry, NULL);
+        return print_entry(name, &entry, 1, NULL);
     }
     unsigned char buffer[LIMIT + 1];
     int fingerprint = !strcmp(action, "fingerprint");
@@ -219,7 +225,7 @@ int main(int argc, char **argv) {
             sha256[i * 2 + 1] = hex[digest[i] & 15];
         }
         sha256[sizeof(sha256) - 1] = '\0';
-        return print_entry(name, &after, sha256);
+        return print_entry(name, &after, 1, sha256);
     }
     if (!create || staging_identity.st_dev != approved.st_dev) return 1;
     ssize_t size = read_bounded(STDIN_FILENO, buffer);

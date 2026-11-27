@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { request } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chmod, link, mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { connectHarness } from './support/mcp-harness.mjs'
@@ -430,7 +430,18 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(mixedEdit.content[0].text, 'first\r\nnext\nlast\nthird')
 
   assert.equal((await call('get_file_info', { path: 'notes' })).structuredContent.type, 'directory')
+  const rootInfo = await call('get_file_info', { path: '.' })
+  const rootStat = await stat(workspace)
+  assert.deepEqual(rootInfo.structuredContent, {
+    name: '.', type: 'directory', size: 0,
+    modified: Math.floor(rootStat.mtimeMs / 1000), created: Math.floor(rootStat.birthtimeMs / 1000),
+  })
+  assert.equal((await call('get_file_info', { path: '..' })).structuredContent.code, 'FILE_UNAVAILABLE')
+  assert.equal((await call('get_file_info', { path: '.', include_sha256: true })).structuredContent.code,
+    'FILE_UNAVAILABLE')
   const plainInfo = (await call('get_file_info', { path: 'notes/binary.dat' })).structuredContent
+  const binaryStat = await stat(join(workspace, 'notes', 'binary.dat'))
+  assert.equal(plainInfo.created, Math.floor(binaryStat.birthtimeMs / 1000))
   assert.equal(plainInfo.sha256, undefined)
   assert.equal(plainInfo.size, binary.length)
   const binaryInfo = await call('get_file_info', { path: 'notes/binary.dat', include_sha256: true })
@@ -597,6 +608,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   await writeFile(join(workspace, 'sample.txt'), 'replacement root')
   assert.equal((await call('read_file', { path: 'sample.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')
   assert.equal((await call('list_directory', {})).structuredContent.code, 'FILE_UNAVAILABLE')
+  assert.equal((await call('get_file_info', { path: '.' })).structuredContent.code, 'FILE_UNAVAILABLE')
   await rm(workspace, { recursive: true, force: true })
   await symlink(moved, workspace)
   assert.equal((await call('read_file', { path: 'sample.txt' })).structuredContent.code, 'FILE_UNAVAILABLE')

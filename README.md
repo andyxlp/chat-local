@@ -32,7 +32,7 @@ Run `npm run alpha -- STATE_DIR WORKSPACE STATE_DIR/client.json`. The default li
 
 Reads, listings, metadata, and search accept nested relative paths. Filenames support Unicode letters, marks, and numbers, with spaces and common punctuation. Control characters and protected names remain excluded. Read hashes cover original bytes, including any BOM. Byte offsets refer to the raw file. Results omit the BOM from displayed text and reject ranges that split encoded characters. Edit mode creates new files at the workspace root using owner-private staging on the same volume. Batch writes preflight names and sizes, then report individual outcomes. Earlier successes can persist after later failures.
 
-Use `get_file_info` with `include_sha256: true` to fingerprint an approved regular file of up to 256 KiB, including binary files. The result contains metadata and a hash of the original bytes. Omit the flag for directories or larger files.
+Use `get_file_info` with `path: "."` for metadata on the approved workspace root. Metadata includes `created` and `modified` as Unix seconds. For an approved regular file up to 256 KiB, `include_sha256: true` adds a hash of the original bytes, including for binary files. Omit the flag for directories or larger files.
 
 For `search_files`, pass `next_offset` back as `offset` to continue the same search. A result with `truncated: true` reached a scan or match limit and can be incomplete. Narrow the search path or query to look beyond that limit.
 

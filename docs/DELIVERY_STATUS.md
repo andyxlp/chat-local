@@ -223,6 +223,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S16/S20/T14. The daemon admits up to four active requests per registered OAuth client and sixteen total. Excess requests get HTTP 429 with `MCP_BUSY` and `Retry-After: 1`. Response completion or disconnect releases the slot. Unauthenticated callers do not consume these authenticated request slots, but still share the listener’s connection budget.
 - The per-client fixture first got HTTP 405 after filling four slots. It now gets 429 and verifies that a second client can read and the first can read after disconnecting. A five-client fixture verifies rejection at the global limit and admission when the slots clear. `node --test tests/local-alpha.test.mjs` passed 3/3, `npm test` passed 20/20 on Apple M1 (macOS 26.5.2, Node 26.13.1), and `git diff --check` passed. Sustained public-edge load testing remains open.
 
+### Restore root and creation metadata
+
+- Partial F08/S08/T08/T17. `get_file_info` accepts `.` for metadata on the already-approved workspace root. It returns the relative name `.` and creation and modification times in Unix seconds. Regular-file metadata and fingerprints include creation time. Directory listings retain their prior fields.
+- The loopback test first rejected `.`. It now compares root and file metadata against the synthetic fixture, verifies rejection of `..`, root hashing and root metadata after an inode replacement, and confirms that permission restrictions still apply. The native build passed with warnings as errors and `npm test` passed 20/20 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
