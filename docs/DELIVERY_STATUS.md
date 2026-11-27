@@ -170,6 +170,12 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - `npm test` passed 18/18 and `git diff --check` passed. `npm run benchmark:daemon` now measures five fresh daemon processes and a default ten-minute idle interval. It uses a synthetic workspace and OAuth registration with the daemon in Off mode. No client SDK, app UI, tunnel, or job runs inside the measured process.
 - A short five-second harness check on Apple M1 with Node 26.13.1 measured median process readiness of 173 ms and two RSS samples of 86,671,360 and 109,461,504 bytes. These samples are smoke evidence only. The ten-minute Off-mode run has started; T27 and A18 remain open.
 
+### Deferred MCP startup
+
+- Phase 1 / partial T27 and A18. Compared with `0f010fc`, the loopback daemon loads the MCP SDK on the first authorized workspace request. OAuth and local controls are ready at startup. The request is tracked before loading the SDK so a pause, workspace change, revocation, token expiry, or disconnect can cancel it.
+- `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1), including the OAuth-to-MCP demo and grant cancellation fixtures. `git diff --check` passed.
+- `npm run --silent benchmark:daemon -- 5 1`, run alongside tests, reported two Off-mode RSS samples of 65,175,552 and 86,441,984 bytes, mean CPU 0.097% of one core, and median readiness 315 ms. The short runs do not establish the memory target or a startup improvement. Both ten-minute Off-mode runs are pending. Active-mode memory, native dashboard, tunnel, and package measurements remain open.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

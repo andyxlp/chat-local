@@ -6,7 +6,6 @@ import { isAbsolute, join } from 'node:path'
 import { createIssuer } from './auth/issuer.mjs'
 import { openOAuthStore } from './auth/store.mjs'
 import { openWorkspace } from './files/workspace.mjs'
-import { workspaceHandler } from './files/mcp.mjs'
 import { acquireControlLease } from './state/control-lease.mjs'
 import { workspaceDenial } from './policy/workspace.mjs'
 
@@ -247,10 +246,13 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         grant, state, workspaceId: workspace?.id, capability: 'read', now: Date.now(),
       })
       if (denial) return json(response, 403, { error: denial })
+      const selected = workspace
       const signal = trackGrant(grant, response)
-      return await workspaceHandler(workspace, grant, state, signal, store.activity)(request, response)
+      const { workspaceHandler } = await import('./files/mcp.mjs')
+      if (signal.aborted) return
+      return await workspaceHandler(selected, grant, state, signal, store.activity)(request, response)
     } catch {
-      if (response.headersSent) return response.destroy()
+      if (response.headersSent || response.destroyed) return response.destroy()
       return json(response, 500, { error: failure })
     }
   })
