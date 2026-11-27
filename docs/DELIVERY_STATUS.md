@@ -147,6 +147,12 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - `npm test` passed 16/16 and `git diff --check` passed.
 - Partial F01/F03/F04/F06/F07/S08/S09/T08/T09/T17: authenticated MCP can read, list, search, and create files named with Unicode letters, marks, or numbers and common punctuation. Tests use Vietnamese names with spaces, reject control-character names, and verify that a batch rejects NFC/NFD aliases before creating either target. Path components remain byte-bounded. Protected matching uses normalized names and excludes invisible Unicode code points. Native lookup still uses the original approved path spelling.
 
+### Separate OAuth client grants
+
+- `npm test` passed 16/16 and `git diff --check` passed.
+- Partial P06/S03/S20/T03–T06: the local alpha accepts one registration object or an array of up to eight clients. Newly issued grants show the registered client in the owner console. Resource checks bind the token to the configured client and its OAuth grant before resolving the workspace grant. Existing grants without a recorded client label still use the authoritative OAuth grant binding.
+- The loopback fixture uses a public client and a confidential client in the same browser session. It verifies separate approval, rejection of a code exchange under the wrong client, rejection of an incorrect client secret, and continued MCP read access for the second client after revocation of the first client's family. Live hosted-client isolation and future job/session ownership remain unverified.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

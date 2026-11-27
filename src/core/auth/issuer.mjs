@@ -5,12 +5,19 @@ const pairingLifetime = 180
 const owner = 'local-owner'
 const scope = 'workspace'
 
-export function createIssuer(resource, client, adapter) {
-  if (!client || !Array.isArray(client.redirect_uris) || !client.redirect_uris.length ||
-      !client.redirect_uris.every(uri => {
-        const url = new URL(uri)
-        return url.protocol === 'https:' && !url.username && !url.password && !url.hash
-      })) throw new Error('An exact HTTPS redirect must be registered')
+export function createIssuer(resource, registration, adapter) {
+  const clients = Array.isArray(registration) ? registration : [registration]
+  if (!clients.length || clients.length > 8) throw new Error('Register between one and eight OAuth clients')
+  const clientIds = new Set()
+  for (const client of clients) {
+    if (!client || typeof client.client_id !== 'string' || !client.client_id ||
+        clientIds.has(client.client_id) || !Array.isArray(client.redirect_uris) ||
+        !client.redirect_uris.length || !client.redirect_uris.every(uri => {
+          const url = new URL(uri)
+          return url.protocol === 'https:' && !url.username && !url.password && !url.hash
+        })) throw new Error('Each OAuth client needs a unique ID and exact HTTPS redirect')
+    clientIds.add(client.client_id)
+  }
   const policy = interactionPolicy.base()
   policy.add(new interactionPolicy.Prompt({ name: 'chatlocal' },
     new interactionPolicy.Check('local_approval', 'Local approval required',
@@ -18,10 +25,10 @@ export function createIssuer(resource, client, adapter) {
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const provider = new Provider(resource.origin, {
     adapter,
-    clients: [{
+    clients: clients.map(client => ({
       ...client, id_token_signed_response_alg: 'ES256', application_type: 'web', response_types: ['code'],
       grant_types: ['authorization_code', 'refresh_token'],
-    }],
+    })),
     jwks: { keys: [{ ...privateKey.export({ format: 'jwk' }), use: 'sig', alg: 'ES256' }] },
     features: {
       devInteractions: { enabled: false },
@@ -87,10 +94,12 @@ export function createIssuer(resource, client, adapter) {
       const match = /^Bearer ([a-zA-Z0-9_-]{20,256})$/.exec(authorization ?? '')
       if (!match) return undefined
       const token = await provider.AccessToken.find(match[1])
-      if (!token || token.aud !== resource.href || token.clientId !== client.client_id ||
-          !token.scopes.has(scope) || !token.grantId || !await provider.Grant.find(token.grantId)) return undefined
+      if (!token || token.aud !== resource.href || !clientIds.has(token.clientId) ||
+          !token.scopes.has(scope) || !token.grantId) return undefined
+      const oauthGrant = await provider.Grant.find(token.grantId)
+      if (oauthGrant?.clientId !== token.clientId) return undefined
       const grant = await workspaceGrants.find(token.grantId)
-      if (!grant) return undefined
+      if (!grant || (grant.clientId && grant.clientId !== token.clientId)) return undefined
       return { ...grant, expiresAt: Math.min(grant.expiresAt, token.exp * 1000) }
     },
     revoke: id => workspaceGrants.revokeByGrantId(id),
@@ -165,7 +174,7 @@ ${description}
       grant.addResourceScope(resource.href, scope)
       const grantId = await grant.save()
       await workspaceGrants.upsert(grantId, {
-        ...entry.binding, grantId, expiresAt: Date.now() + tokenLifetime * 1000,
+        ...entry.binding, grantId, clientId: details.params.client_id, expiresAt: Date.now() + tokenLifetime * 1000,
       }, tokenLifetime)
       return provider.interactionFinished(request, response, {
         login: { accountId: owner, remember: false },

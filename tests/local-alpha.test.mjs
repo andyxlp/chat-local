@@ -97,9 +97,13 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   await link(external, join(workspace, 'hardlink.txt'))
   await writeFile(join(workspace, '.env'), 'SYNTHETIC=true')
   const redirect = 'https://example.invalid/callback'
-  const config = { workspace, client: {
-    client_id: 'fixture-client', redirect_uris: [redirect], token_endpoint_auth_method: 'none',
-  } }
+  const secondRedirect = 'https://example.invalid/second-callback'
+  const secondSecret = 'synthetic-confidential-client-secret'
+  const config = { workspace, client: [
+    { client_id: 'fixture-client', redirect_uris: [redirect], token_endpoint_auth_method: 'none' },
+    { client_id: 'second-client', redirect_uris: [secondRedirect],
+      token_endpoint_auth_method: 'client_secret_basic', client_secret: secondSecret },
+  ] }
   let service = await startLocalAlpha(state, config)
   t.after(() => service.close())
   const { createHash } = await import('node:crypto')
@@ -513,6 +517,37 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const refreshed = await renewed.json()
   const renewedBearer = { authorization: 'Bearer ' + refreshed.access_token }
   assert.equal((await fetch(service.mcpUrl, { headers: renewedBearer })).status, 405)
+  const secondClientParams = new URLSearchParams(params)
+  secondClientParams.set('client_id', 'second-client')
+  secondClientParams.set('redirect_uri', secondRedirect)
+  secondClientParams.set('state', 'second-client-state')
+  const otherStart = await browser('/auth?' + secondClientParams)
+  const otherPath = otherStart.headers.get('location')
+  const otherPairing = await (await browser(otherPath)).json()
+  assert.equal(otherPairing.clientId, 'second-client')
+  assert.equal((await browser(otherPath, continuation)).status, 409)
+  assert.equal((await post('/approve', { id: otherPairing.id, code: otherPairing.code })).status, 204)
+  const otherContinue = await browser(otherPath, continuation)
+  const otherCallback = new URL((await browser(otherContinue.headers.get('location'))).headers.get('location'))
+  assert.equal(otherCallback.origin + otherCallback.pathname, secondRedirect)
+  const otherCode = otherCallback.searchParams.get('code')
+  assert.ok(otherCode)
+  const exchangeOther = secret => fetch(new URL('/token', service.mcpUrl), {
+    method: 'POST', headers: { authorization: 'Basic ' + Buffer.from('second-client:' + secret).toString('base64') },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code', code: otherCode, redirect_uri: secondRedirect,
+      resource: service.mcpUrl.href, code_verifier: verifier,
+    }),
+  })
+  assert.equal((await token('authorization_code', {
+    code: otherCode, code_verifier: verifier, redirect_uri: secondRedirect,
+  })).status, 400)
+  assert.equal((await exchangeOther('wrong')).status, 401)
+  const otherTokens = await exchangeOther(secondSecret)
+  assert.equal(otherTokens.status, 200)
+  const otherBearer = { authorization: 'Bearer ' + (await otherTokens.json()).access_token }
+  const granted = await control(socket, '/grants', { headers: { authorization: service.controlAuthorization } })
+  assert.deepEqual(JSON.parse(granted.body).map(grant => grant.clientId).sort(), ['fixture-client', 'second-client'])
   const { queued, canceled } = await startIncompleteUpload(service.mcpUrl, renewedBearer)
   try {
     // Give the loopback server time to admit the request while its body is incomplete.
@@ -528,6 +563,13 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     queued.destroy()
   }
   assert.equal((await fetch(service.mcpUrl, { headers: renewedBearer })).status, 401)
+  const otherClient = await connectHarness({ url: service.mcpUrl, authorization: otherBearer.authorization })
+  try {
+    const read = await otherClient.client.callTool({ name: 'read_file', arguments: { path: 'sample.txt' } })
+    assert.equal(read.content[0].text, 'local fixture')
+  } finally {
+    await otherClient.client.close()
+  }
 
   // Use a fresh code for the malformed exchange. It must never produce a token.
   const secondStart = await browser('/auth?' + params)
