@@ -256,6 +256,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S08/T08/T17. Root-level creates request `RENAME_NOFOLLOW_ANY` together with `RENAME_EXCL`. Native tests wait for the staged-write acknowledgment, replace either the approved workspace directory or private state directory, then authorize commit. Both reject the commit, preserve the unrelated fixture in the replacement directory, and clean up their staged bytes. An occupied symlink also blocks creation and leaves the link and its target unchanged. `npm test` passed 27/27 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1).
 - A disposable APFS probe passed on the same host. It used `/usr/bin/hdiutil create -size 64m -fs APFS -volname ChatLocalFixture`, `hdiutil attach -nobrowse -mountpoint`, and `hdiutil detach`, with all data under a temporary directory. The managed shell could not configure the disk image, so the successful probe ran with approved host access. A workspace read returned the expected fixture while the volume was mounted. A create from state on a different device was denied. The same workspace handle denied reads after detach. The image and temporary directory were removed. This did not exercise mount changes during an active syscall.
 
+### Clean up a stalled native create
+
+- Partial S06/S16/R06/T06/T22. After staging, the native helper waits up to one second for the daemon's commit signal. A timeout discards the staged bytes and leaves the destination absent. The existing three-second subprocess timeout still bounds the whole operation.
+- The [native create regression](../tests/workspace-create.test.mjs) held the daemon pipe open without authorizing commit. Before the fix the helper reached the outer `SIGTERM` timeout. It now exits normally with an error after about one second, leaving both directories empty. The focused suite passed 7/7 and `npm test` passed 28/28 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Forced termination during staging or a filesystem stall before the commit wait can still leave an owner-private staging file.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

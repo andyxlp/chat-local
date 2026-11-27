@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -65,6 +66,13 @@ static int read_exact(int fd, unsigned char *buffer, size_t size) {
         size -= (size_t)count;
     }
     return 0;
+}
+
+static int wait_for_commit(void) {
+    struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
+    unsigned char commit;
+    return poll(&input, 1, 1000) == 1 && (input.revents & POLLIN) &&
+        !read_exact(STDIN_FILENO, &commit, 1) && commit == 'C';
 }
 
 static int safe_name(const char *name) {
@@ -249,12 +257,11 @@ int main(int argc, char **argv) {
     snprintf(temp, sizeof(temp), ".chatlocal-%08x%08x%08x", arc4random(), arc4random(), arc4random());
     int fd = openat(stage, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return 1;
-    unsigned char commit;
     struct stat pinned, named;
     // The daemon authorizes the rename only after staging and a fresh cancellation check.
     int success = !write_all(fd, buffer, size) && !fsync(fd) &&
         !write_all(STDOUT_FILENO, (const unsigned char *)"R", 1) &&
-        !read_exact(STDIN_FILENO, &commit, 1) && commit == 'C' &&
+        wait_for_commit() &&
         !fstat(fd, &pinned) && !fstatat(stage, temp, &named, AT_SYMLINK_NOFOLLOW) &&
         pinned.st_ino == named.st_ino && pinned.st_dev == named.st_dev && named.st_nlink == 1 &&
         same_private_state(stage, staging, &staging_identity) && same_root(rootfd, root, &approved);

@@ -30,7 +30,7 @@ async function withStagedCreate(t, verify) {
       closed.then(() => 'helper closed'),
     ])
     assert.equal(ready, 'R')
-    await verify({ root, state, finish(confirmation) {
+    await verify({ root, state, closed, finish(confirmation) {
       child.stdin.end(confirmation)
       return closed
     } })
@@ -45,6 +45,15 @@ test('native create discards its staged file if the daemon closes before authori
     assert.equal((await readdir(state)).length, 1)
     await assert.rejects(lstat(join(root, 'new.txt')), { code: 'ENOENT' })
     assert.deepEqual(await finish(), [1, null])
+    assert.deepEqual(await readdir(state), [])
+    assert.deepEqual(await readdir(root), [])
+  })
+})
+
+test('native create discards its staged bytes when the daemon stalls before commit', async t => {
+  await withStagedCreate(t, async ({ root, state, closed }) => {
+    assert.equal((await readdir(state)).length, 1)
+    assert.deepEqual(await closed, [1, null])
     assert.deepEqual(await readdir(state), [])
     assert.deepEqual(await readdir(root), [])
   })
