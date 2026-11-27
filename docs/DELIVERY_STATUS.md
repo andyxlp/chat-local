@@ -326,6 +326,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S03/S05/S06/S20/T04–T06. New workspace grants store the SHA-256 digest of the exact callback approved by the owner. MCP access and token issuance check the digest against current registrations for the same client. Adding a callback preserves grants for callbacks still registered. Removing a callback blocks grants for that callback while it is absent. Older grants lack the redirect digest and retain the previous client-ID check. Owner revocation remains the permanent way to remove a grant.
 - The loopback fixture first admitted an existing bearer after the owner removed the original redirect. It now verifies continuity when a second callback is added, token and MCP rejection after the approved callback is removed, and access after fresh consent for the replacement callback. `npm test` passed 33/33 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Hosted callback changes remain unverified.
 
+### Verify resource binding and grant ceilings through restart
+
+- Partial S03/S05/S20/R01/T04/T05/T10. A loopback fixture restarts the same state on a different port, verifies denial of the original resource's bearer, and verifies rejection of refresh with `invalid_target`. Restoring the original URL allows the original refresh token to rotate and read again without new consent. The fixture also verifies that entering Edit leaves a grant issued in Review read-only and creates no file.
+- `node --test tests/local-alpha.test.mjs` passed 3/3, `npm test` passed 33/33, and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). These are loopback restart checks. Stable HTTPS, hosted reconnect, and independent review remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

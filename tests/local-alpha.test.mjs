@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { request } from 'node:http'
+import { once } from 'node:events'
+import { createServer, request } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chmod, link, mkdtemp, mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1002,10 +1003,10 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const originalCredentials = await registeredExchange.json()
   const originalAuthorization = 'Bearer ' + originalCredentials.access_token
   const replacementRedirect = 'https://example.invalid/new-callback'
-  const restartWithRedirects = async redirect_uris => {
+  const restartWithRedirects = async (redirect_uris, listenPort = port) => {
     await service.close()
     service = await startLocalAlpha(state, {
-      ...config, port,
+      ...config, port: listenPort,
       client: [{ ...config.client[0], redirect_uris }, config.client[1]],
     })
     cookies.clear()
@@ -1026,6 +1027,32 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     code: await issueFixtureCode(), code_verifier: verifier, redirect_uri: replacementRedirect,
   })
   assert.equal(newExchange.status, 200)
-  const newAuthorization = 'Bearer ' + (await newExchange.json()).access_token
+  const newCredentials = await newExchange.json()
+  const newAuthorization = 'Bearer ' + newCredentials.access_token
   assert.equal((await call('read_file', { path: 'sample.txt' }, newAuthorization)).content[0].text, 'local fixture')
+  assert.equal((await post('/mode', { mode: 'edit' })).status, 204)
+  const beyondCeiling = await call('write_file', { path: 'unapproved-edit.txt', content: 'synthetic' }, newAuthorization)
+  assert.equal(beyondCeiling.structuredContent.code, 'POLICY_DENIED')
+  await assert.rejects(readFile(join(workspace, 'unapproved-edit.txt')), { code: 'ENOENT' })
+
+  const originalResource = service.mcpUrl.href
+  const spareListener = createServer()
+  spareListener.listen(0, '127.0.0.1')
+  await once(spareListener, 'listening')
+  const alternatePort = spareListener.address().port
+  await new Promise((resolve, reject) => spareListener.close(error => error ? reject(error) : resolve()))
+  await restartWithRedirects([replacementRedirect], alternatePort)
+  assert.notEqual(service.mcpUrl.href, originalResource)
+  assert.equal((await fetch(service.mcpUrl, { headers: { authorization: newAuthorization } })).status, 401)
+  const refreshAtDifferentResource = await token('refresh_token', { refresh_token: newCredentials.refresh_token })
+  assert.equal(refreshAtDifferentResource.status, 400)
+  const resourceMismatch = await refreshAtDifferentResource.json()
+  assert.equal(resourceMismatch.error, 'invalid_target')
+  assert.equal('access_token' in resourceMismatch || 'refresh_token' in resourceMismatch, false)
+  await restartWithRedirects([replacementRedirect])
+  assert.equal(service.mcpUrl.href, originalResource)
+  const refreshAtOriginalResource = await token('refresh_token', { refresh_token: newCredentials.refresh_token })
+  assert.equal(refreshAtOriginalResource.status, 200)
+  const recoveredAuthorization = 'Bearer ' + (await refreshAtOriginalResource.json()).access_token
+  assert.equal((await call('read_file', { path: 'sample.txt' }, recoveredAuthorization)).content[0].text, 'local fixture')
 })
