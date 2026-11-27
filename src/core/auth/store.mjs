@@ -1,0 +1,104 @@
+import { createHash } from 'node:crypto'
+import { closeSync, constants, fstatSync, openSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+
+const now = () => Math.floor(Date.now() / 1000)
+const digest = value => createHash('sha256').update(value).digest('hex')
+
+export function openOAuthStore(path) {
+  const file = openSync(path, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW |
+    constants.O_NONBLOCK, 0o600)
+  try {
+    const stat = fstatSync(file)
+    if (!stat.isFile() || stat.uid !== process.getuid() || stat.nlink !== 1 ||
+        (stat.mode & 0o777) !== 0o600) throw new Error('OAuth store must be a private regular file')
+  } finally {
+    closeSync(file)
+  }
+  const db = new DatabaseSync(path, { timeout: 2000 })
+  try {
+    db.exec(`
+      PRAGMA secure_delete = ON;
+      PRAGMA synchronous = FULL;
+      CREATE TABLE IF NOT EXISTS oauth_records (
+        model TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
+        expires INTEGER NOT NULL, consumed INTEGER, grant_id TEXT, uid TEXT, user_code TEXT,
+        PRIMARY KEY (model, id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS oauth_expiry ON oauth_records(expires);
+      CREATE INDEX IF NOT EXISTS oauth_grant ON oauth_records(grant_id);
+    `)
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  const find = db.prepare('SELECT payload, consumed FROM oauth_records WHERE model = ? AND id = ? AND expires > ?')
+  const findUid = db.prepare('SELECT payload, consumed FROM oauth_records WHERE model = ? AND uid = ? AND expires > ?')
+  const findUserCode = db.prepare('SELECT payload, consumed FROM oauth_records WHERE model = ? AND user_code = ? AND expires > ?')
+  const sweep = db.prepare('DELETE FROM oauth_records WHERE expires <= ?')
+  const count = db.prepare('SELECT count(*) AS total FROM oauth_records')
+  const put = db.prepare(`
+    INSERT INTO oauth_records (model, id, payload, expires, grant_id, uid, user_code)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (model, id) DO UPDATE SET payload = excluded.payload, expires = excluded.expires,
+      grant_id = excluded.grant_id, uid = excluded.uid, user_code = excluded.user_code
+  `)
+  const listBindings = db.prepare("SELECT payload FROM oauth_records WHERE model = 'WorkspaceGrant' AND expires > ?")
+  const remove = db.prepare('DELETE FROM oauth_records WHERE model = ? AND id = ?')
+  const consume = db.prepare('UPDATE oauth_records SET consumed = ? WHERE model = ? AND id = ? AND consumed IS NULL AND expires > ?')
+  const revoke = db.prepare("DELETE FROM oauth_records WHERE grant_id = ? OR (model = 'Grant' AND id = ?)")
+  const decode = row => {
+    if (!row) return undefined
+    const payload = JSON.parse(row.payload)
+    if (row.consumed !== null) payload.consumed = row.consumed
+    return payload
+  }
+
+  class Adapter {
+    constructor(model) { this.model = model }
+
+    async upsert(id, payload, expiresIn) {
+      const time = now()
+      const key = digest(id)
+      if (!Number.isSafeInteger(expiresIn) || expiresIn <= 0) throw new Error('Invalid OAuth record lifetime')
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        sweep.run(time)
+        if (!find.get(this.model, key, time) && count.get().total >= 10_000) {
+          throw new Error('OAuth store capacity reached')
+        }
+        put.run(this.model, key, JSON.stringify(payload), time + expiresIn,
+          payload.grantId ? digest(payload.grantId) : null,
+          payload.uid ? digest(payload.uid) : null,
+          payload.userCode ? digest(payload.userCode) : null)
+        db.exec('COMMIT')
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+    }
+
+    async find(id) { return decode(find.get(this.model, digest(id), now())) }
+    async findByUid(uid) { return decode(findUid.get(this.model, digest(uid), now())) }
+    async findByUserCode(code) { return decode(findUserCode.get(this.model, digest(code), now())) }
+    async destroy(id) { remove.run(this.model, digest(id)) }
+
+    async consume(id) {
+      const time = now()
+      if (consume.run(time, this.model, digest(id), time).changes !== 1) {
+        throw new Error('OAuth record unavailable or already consumed')
+      }
+    }
+
+    async revokeByGrantId(id) {
+      const key = digest(id)
+      revoke.run(key, key)
+    }
+  }
+
+  return {
+    Adapter,
+    listGrants: () => listBindings.all(now()).map(row => JSON.parse(row.payload)),
+    close: () => db.close(),
+  }
+}

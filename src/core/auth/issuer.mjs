@@ -1,0 +1,143 @@
+import { generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto'
+import Provider, { errors, interactionPolicy } from 'oidc-provider'
+
+const pairingLifetime = 180
+const owner = 'local-owner'
+const scope = 'workspace'
+
+export function createIssuer(resource, client, adapter) {
+  if (!client || !Array.isArray(client.redirect_uris) || !client.redirect_uris.length ||
+      !client.redirect_uris.every(uri => {
+        const url = new URL(uri)
+        return url.protocol === 'https:' && !url.username && !url.password && !url.hash
+      })) throw new Error('An exact HTTPS redirect must be registered')
+  const policy = interactionPolicy.base()
+  policy.add(new interactionPolicy.Prompt({ name: 'chatlocal' },
+    new interactionPolicy.Check('local_approval', 'Local approval required',
+      ({ oidc }) => !oidc.result?.chatlocal)), 0)
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const provider = new Provider(resource.origin, {
+    adapter,
+    clients: [{
+      ...client, id_token_signed_response_alg: 'ES256', application_type: 'web', response_types: ['code'],
+      grant_types: ['authorization_code', 'refresh_token'],
+    }],
+    jwks: { keys: [{ ...privateKey.export({ format: 'jwk' }), use: 'sig', alg: 'ES256' }] },
+    features: {
+      devInteractions: { enabled: false },
+      userinfo: { enabled: false },
+      resourceIndicators: {
+        enabled: true,
+        getResourceServerInfo(_ctx, indicator) {
+          if (indicator !== resource.href) throw new errors.InvalidTarget('Unexpected resource')
+          return { scope, audience: resource.href, accessTokenFormat: 'opaque', accessTokenTTL: 900 }
+        },
+      },
+    },
+    renderError(ctx) {
+      ctx.type = 'text/plain'
+      ctx.body = 'Authorization request rejected'
+    },
+    scopes: [],
+    pkce: { required: () => true },
+    ttl: {
+      Session: pairingLifetime, Interaction: pairingLifetime, AuthorizationCode: 60, AccessToken: 900,
+      Grant: 90 * 86400, RefreshToken: 30 * 86400,
+    },
+    clockTolerance: 0,
+    issueRefreshToken: () => true,
+    rotateRefreshToken: true,
+    interactions: { policy, url: (_ctx, interaction) => '/pair/' + interaction.uid },
+    cookies: {
+      keys: [randomBytes(32).toString('hex')],
+      short: { secure: false, httpOnly: true, sameSite: 'lax' },
+      long: { secure: false, httpOnly: true, sameSite: 'lax' },
+    },
+    findAccount: (_ctx, id) => id === owner ? { accountId: owner, claims: () => ({ sub: owner }) } : undefined,
+  })
+  const workspaceGrants = new adapter('WorkspaceGrant')
+  const tokenLifetime = 90 * 86400
+  const pending = new Map()
+  const handle = provider.callback()
+  const activePairing = id => {
+    const entry = pending.get(id)
+    return entry && entry.expiry > Date.now() ? entry : undefined
+  }
+
+  return {
+    handle,
+    clearPending: () => pending.clear(),
+    async grantFor(authorization) {
+      const match = /^Bearer ([a-zA-Z0-9_-]{20,256})$/.exec(authorization ?? '')
+      if (!match) return undefined
+      const token = await provider.AccessToken.find(match[1])
+      if (!token || token.aud !== resource.href || token.clientId !== client.client_id ||
+          !token.scopes.has(scope) || !token.grantId || !await provider.Grant.find(token.grantId)) return undefined
+      const grant = await workspaceGrants.find(token.grantId)
+      if (!grant) return undefined
+      return { ...grant, expiresAt: Math.min(grant.expiresAt, token.exp * 1000) }
+    },
+    revoke: id => workspaceGrants.revokeByGrantId(id),
+    approve(id, code, binding) {
+      const entry = activePairing(id)
+      if (!entry || entry.approved || typeof code !== 'string' || !/^[a-f0-9]{24}$/.test(code) ||
+          !timingSafeEqual(Buffer.from(code), Buffer.from(entry.code))) return false
+      entry.approved = binding
+      return true
+    },
+    async pair(request, response, id, json) {
+      let details
+      try {
+        details = await provider.interactionDetails(request, response)
+      } catch {
+        return json(response, 404, { error: 'PAIRING_UNKNOWN' })
+      }
+      if (details.uid !== id || details.prompt.name !== 'chatlocal' ||
+          details.params.resource !== resource.href || details.params.scope !== scope) {
+        return json(response, 404, { error: 'PAIRING_UNKNOWN' })
+      }
+      const entry = activePairing(id)
+      if (request.method === 'GET') {
+        for (const [key, value] of pending) if (value.expiry <= Date.now()) pending.delete(key)
+        if (!entry && pending.size >= 32) return json(response, 429, { error: 'PAIRING_LIMIT' })
+        const pairing = entry ?? {
+          code: randomBytes(12).toString('hex'),
+          expiry: Math.min(details.exp * 1000, Date.now() + pairingLifetime * 1000),
+        }
+        pending.set(id, pairing)
+        const redirect = new URL(details.params.redirect_uri).origin
+        if (request.headers.accept?.includes('text/html')) {
+          const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+          response.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; form-action 'self'",
+            'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+            'X-Content-Type-Options': 'nosniff',
+          }).end(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Pair ChatLocal</title>
+<h1>Pair ChatLocal</h1><p>Confirm you started this request for ${escape(redirect)}.</p>
+<p>Request <code>${id}</code>. Pairing code <code>${pairing.code}</code>.</p>
+<p>Approve the matching request locally, then continue here.</p>
+<form method="post"><button>Continue</button></form></html>`)
+          return
+        }
+        return json(response, 200, { id, code: pairing.code, clientId: details.params.client_id, redirect })
+      }
+      if (request.method !== 'POST' || request.headers.origin !== resource.origin) {
+        return json(response, 403, { error: 'ORIGIN_DENIED' })
+      }
+      if (!entry?.approved) return json(response, 409, { error: 'APPROVAL_REQUIRED' })
+      pending.delete(id)
+      const grant = new provider.Grant({ accountId: owner, clientId: details.params.client_id })
+      grant.addResourceScope(resource.href, scope)
+      const grantId = await grant.save()
+      await workspaceGrants.upsert(grantId, {
+        ...entry.approved, grantId, expiresAt: Date.now() + tokenLifetime * 1000,
+      }, tokenLifetime)
+      return provider.interactionFinished(request, response, {
+        login: { accountId: owner, remember: false },
+        consent: { grantId },
+        chatlocal: true,
+      })
+    },
+  }
+}

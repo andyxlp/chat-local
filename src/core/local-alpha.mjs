@@ -1,0 +1,174 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { once } from 'node:events'
+import { chmod, lstat } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { createIssuer } from './auth/issuer.mjs'
+import { openOAuthStore } from './auth/store.mjs'
+import { openWorkspace } from './files/workspace.mjs'
+import { workspaceHandler } from './files/mcp.mjs'
+import { workspaceDenial } from './policy/workspace.mjs'
+
+function listen(server, options) {
+  server.listen(options)
+  return once(server, 'listening')
+}
+
+function close(server) {
+  if (!server.listening) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve())
+    server.closeAllConnections()
+  })
+}
+
+function json(response, status, body) {
+  response.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  }).end(JSON.stringify(body))
+}
+
+async function body(request) {
+  let data = ''
+  for await (const chunk of request) {
+    data += chunk
+    if (Buffer.byteLength(data) > 2048) throw new Error('Request is too large')
+  }
+  return JSON.parse(data)
+}
+
+export async function startLocalAlpha(stateDirectory, { client, workspace: workspacePath, port = 0 } = {}) {
+  const directory = await lstat(stateDirectory)
+  if (!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o777) !== 0o700) {
+    throw new Error('State directory must be owned by the current user with mode 0700')
+  }
+  const controlAuthorization = 'Bearer ' + randomBytes(32).toString('hex')
+  const controlCredential = Buffer.from(controlAuthorization)
+  const workspace = workspacePath ? await openWorkspace(workspacePath, stateDirectory) : undefined
+  const state = { remoteEnabled: false, mode: 'review', workspaceId: workspace?.id ?? null }
+  let pause = new AbortController()
+  function setMode(mode) {
+    if (mode === 'off' || (state.mode === 'edit' && mode === 'review')) {
+      pause.abort()
+      pause = new AbortController()
+      issuer?.clearPending()
+    }
+    state.remoteEnabled = mode !== 'off'
+    state.mode = mode === 'off' ? 'review' : mode
+  }
+  const limits = { maxHeaderSize: 8192, requestTimeout: 10_000, headersTimeout: 5000, keepAliveTimeout: 1000 }
+  let issuer
+  let store
+  let resource
+  const control = createServer(limits, async (request, response) => {
+    if (request.headers.host !== 'localhost' || request.headers.origin !== undefined ||
+        request.headers['sec-fetch-site'] !== undefined) {
+      return json(response, 403, { error: 'ORIGIN_DENIED' })
+    }
+    const presented = Buffer.from(request.headers.authorization ?? '')
+    if (presented.length !== controlCredential.length || !timingSafeEqual(presented, controlCredential)) {
+      return json(response, 401, { error: 'AUTH_REQUIRED' })
+    }
+    if (request.url === '/status' && request.method === 'GET') return json(response, 200, state)
+    if (request.url === '/grants' && request.method === 'GET') {
+      try {
+        return json(response, 200, store?.listGrants() ?? [])
+      } catch {
+        return json(response, 500, { error: 'AUTH_UNAVAILABLE' })
+      }
+    }
+    if (request.method === 'POST' && ['/mode', '/approve', '/revoke'].includes(request.url)) {
+      try {
+        const input = await body(request)
+        if (request.url === '/mode' && ['off', 'review', 'edit'].includes(input.mode) &&
+            (input.mode === 'off' || (workspace && issuer))) {
+          setMode(input.mode)
+          return response.writeHead(204).end()
+        }
+        if (request.url === '/approve' && state.remoteEnabled && issuer?.approve(input.id, input.code, {
+          workspaceId: workspace.id,
+          capabilities: state.mode === 'edit' ? ['read', 'write'] : ['read'],
+        })) return response.writeHead(204).end()
+        if (request.url === '/revoke' && issuer && typeof input.grantId === 'string' &&
+            /^[a-zA-Z0-9_-]{20,256}$/.test(input.grantId)) {
+          await issuer.revoke(input.grantId)
+          pause.abort()
+          pause = new AbortController()
+          return response.writeHead(204).end()
+        }
+        return json(response, 409, { error: 'CONTROL_REJECTED' })
+      } catch {
+        return json(response, 400, { error: 'INVALID_REQUEST' })
+      }
+    }
+    return json(response, 404, { error: 'NOT_FOUND' })
+  })
+  const mcp = createServer(limits, async (request, response) => {
+    if (!resource || request.headers.host !== resource.host) return json(response, 403, { error: 'HOST_DENIED' })
+    const path = request.url.split('?')[0]
+    let failure = 'AUTH_UNAVAILABLE'
+    try {
+      if (issuer && path === '/.well-known/oauth-protected-resource/mcp') {
+        return json(response, 200, {
+          resource: resource.href, authorization_servers: [resource.origin],
+          scopes_supported: ['workspace'], bearer_methods_supported: ['header'],
+        })
+      }
+      if (issuer && /^\/pair\/[a-zA-Z0-9_-]+$/.test(path)) {
+        return await issuer.pair(request, response, path.slice(6), json)
+      }
+      if (issuer && (['/auth', '/token', '/.well-known/oauth-authorization-server'].includes(path) ||
+          /^\/auth\/[a-zA-Z0-9_-]+$/.test(path))) return await issuer.handle(request, response)
+      failure = 'MCP_UNAVAILABLE'
+      if (request.url !== '/mcp') return json(response, 404, { error: 'NOT_FOUND' })
+      if (request.headers.origin !== undefined && request.headers.origin !== resource.origin) {
+        return json(response, 403, { error: 'ORIGIN_DENIED' })
+      }
+      const grant = await issuer?.grantFor(request.headers.authorization)
+      if (!grant) {
+        const discovery = issuer ? ` resource_metadata="${resource.origin}/.well-known/oauth-protected-resource/mcp"` : ''
+        response.setHeader('WWW-Authenticate', 'Bearer' + discovery)
+        return json(response, 401, { error: 'AUTH_REQUIRED' })
+      }
+      const denial = workspaceDenial({
+        grant, state, workspaceId: workspace?.id, capability: 'read', now: Date.now(),
+      })
+      if (denial) return json(response, 403, { error: denial })
+      return await workspaceHandler(workspace, grant, state, pause.signal)(request, response)
+    } catch {
+      if (response.headersSent) return response.destroy()
+      return json(response, 500, { error: failure })
+    }
+  })
+  control.maxConnections = 8
+  mcp.maxConnections = 32
+  control.setTimeout(10_000, socket => socket.destroy())
+  mcp.setTimeout(10_000, socket => socket.destroy())
+  const socketPath = join(stateDirectory, 'control.sock')
+  if (Buffer.byteLength(socketPath) >= 104) throw new Error('Control socket path exceeds macOS limit')
+  try {
+    await listen(control, { path: socketPath })
+    await chmod(socketPath, 0o600)
+    await listen(mcp, { port, host: '127.0.0.1' })
+    resource = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`)
+    if (client) {
+      store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'))
+      issuer = createIssuer(resource, client, store.Adapter)
+    }
+  } catch (error) {
+    await Promise.allSettled([close(control), close(mcp)])
+    store?.close()
+    throw error
+  }
+  return {
+    controlAuthorization,
+    mcpUrl: resource,
+    async close() {
+      setMode('off')
+      await Promise.all([close(control), close(mcp)])
+      store?.close()
+    },
+  }
+}

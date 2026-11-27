@@ -4,7 +4,7 @@
 
 ChatLocal is a planned lightweight, independently maintained macOS bridge that lets approved cloud AI clients use your local workspace through MCP: read, edit, search, create files, run local commands when authorized, and manage jobs.
 
-**Status: Phase 0 development harness.** The loopback tests exercise MCP with a generated fixture. The macOS app, live connector and installer are pending. Do not run the original Easy MCP reference code or deploy it publicly. Its known OAuth authorization flaw remains in that historical snapshot.
+**Status: loopback-only development alpha.** Authenticated MCP can read and create bounded UTF-8 fixture files. Existing-file replacement, independent review, the native app, and live connector validation are pending. Do not run the original Easy MCP reference code or deploy it publicly. Its known OAuth authorization flaw remains in that historical snapshot.
 
 ## Start here (Codex or any implementation agent)
 
@@ -19,6 +19,14 @@ The owner wants ChatGPT as the verified v1 client, with a standards-based path f
 ## Development checks
 
 Use the Node version in `.nvmrc`. Run `npm ci --ignore-scripts`, `npm test` and `npm run benchmark`. The harness binds an ephemeral IPv4 loopback port and reads a fixture created for each run.
+
+## Run the local alpha
+
+Use an Apple Silicon Mac with Apple Command Line Tools and the Node version in `.nvmrc`. Run `npm ci --ignore-scripts` and `npm run build:native`. Prepare a disposable workspace and a separate state directory on the same volume. Set the state directory to mode `0700`. Put a mode `0600` JSON file with one locally registered OAuth client in that directory. Use synthetic credentials and an exact HTTPS redirect URI from your test client.
+
+Run `npm run alpha -- STATE_DIR WORKSPACE STATE_DIR/client.json`. The default listener is `127.0.0.1:47382`. Use the same port and directory on restart to retain grant bindings. Local commands printed on launch include `mode review`, `mode edit`, `approve REQUEST CODE`, `grants`, `revoke GRANT`, and `mode off`. The service starts off. Open the pairing request in a browser, match its request and code in the local console, then continue in the browser. Run `npm test` for a fully synthetic flow that needs no real account or redirect server.
+
+Workspace operations accept direct-child filenames. Edit mode creates new files atomically and reports a conflict for existing names. The alpha binds only to loopback. Keep it there until the security gates pass.
 
 ## Provenance
 

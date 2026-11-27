@@ -2,18 +2,26 @@
   "name": "chatlocal",
   "version": "0.0.0",
   "private": true,
-  "description": "ChatLocal local development harness",
+  "description": "ChatLocal secure loopback alpha",
   "license": "MIT",
   "type": "module",
   "files": [],
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "benchmark": "node scripts/benchmark.mjs"
+    "benchmark": "node scripts/benchmark.mjs",
+    "pretest": "node scripts/build-native.mjs",
+    "alpha": "node src/cli/alpha.mjs",
+    "build:native": "node scripts/build-native.mjs"
   },
-  "engines": { "node": "26.13.1" },
+  "engines": {
+    "node": "26.13.1"
+  },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.4.0"
+  },
+  "dependencies": {
     "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.4.0"
+    "@modelcontextprotocol/server": "2.4.0",
+    "oidc-provider": "9.15.1"
   }
 }

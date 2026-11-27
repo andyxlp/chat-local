@@ -1,6 +1,6 @@
 # Delivery status and decisions
 
-Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness and initial workspace policy tests. The secure alpha, native app and installer are pending. Product acceptance gates remain NOT RUN except for owner-deferred items.
+Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness and a working loopback development alpha for OAuth-authorized file reads and creates. Full G1 verification, the native app, and the installer are pending. Product acceptance gates remain NOT RUN except for owner-deferred items.
 
 ## Engineering decisions (initial, confirm in Phase 0)
 | Decision | Rationale / status |
@@ -29,7 +29,7 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 |---|---|---|
 | Specification/handoff | COMPLETE (documentation only) | README, AGENTS, linked docs and reference snapshot |
 | 0 Discovery/baseline | PASS (G0, synthetic scope) | See evidence below |
-| 1 Secure foundation | IN PROGRESS | Workspace policy unit checks, see evidence below |
+| 1 Secure foundation | IN PROGRESS | Loopback alpha works for synthetic read/create. Full G1 remains open. |
 | 2 Execution/parity | NOT STARTED | — |
 | 3 Connectivity | NOT STARTED | — |
 | 4 Desktop | NOT STARTED | — |
@@ -48,9 +48,15 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 
 ## Phase 1 evidence
 
-- Workspace policy unit tests cover required live grants, expiry/revocation, remote pause, explicit grants for each workspace, and the intersection of Review/Edit mode with the grant ceiling. This is partial T10 coverage. The policy still needs integration with live grant storage and dispatch.
-- The MCP harness explicitly checks the SDK negotiated 2026-07-28 and separately exercises 2025-11-25. `npm test` passed 7/7 on the Phase 0 environment above.
-- G1 remains open. Outstanding work includes separate listener and control authentication, OAuth consent and durable token lifecycle, safe native file access, protected dispatch and an independent preliminary review.
+2026-11-27 · branch `feature/chatlocal-v1` · Apple Silicon macOS 26.5.2 build 25F84 · Node 26.13.1 · MCP SDK v2 · oidc-provider 9.15.1.
+
+- `npm ci --ignore-scripts` succeeded with workspace-local npm cache. `npm test` rebuilt the macOS file helper and passed 10/10. A separate CLI smoke run on a disposable workspace verified startup in Off, transition to Edit, return to Off, and quit.
+- Partial T03–T07/T18: loopback MCP and owner-authenticated Unix control separated. Synthetic OAuth flow verifies matching local consent, S256 rejection for wrong verifier, durable grants across restart on the same loopback resource, refresh rotation and grant revocation on replay. The adapter test verifies atomic consumption and durable deletion of a token family. Both 2026-07-28 and 2025-11-25 Streamable HTTP exercised locally.
+- Partial T08–T10/T17: authenticated calls read one bounded UTF-8 file and create one new file atomically. Symlinks, hardlinks, traversal, absolute paths and a synthetic `.env` were rejected. Review denies writes, Off denies MCP access, and competing creates produce one success and one conflict.
+- Auth uses a pinned `oidc-provider` dependency, a private SQLite DB with hashed record keys, and single-use approvals held in memory. Defaults are Off and Review. The local API rejects browser origins and checks Host plus owner-held control credential. Documented CLI is for local synthetic development.
+- `npm audit --ignore-scripts` reported zero known vulnerabilities at test time. Full abuse, expiry, concurrent refresh, revoke-during-stream, filesystem race and third-party review evidence remain pending.
+
+G1 remains open. Existing-file replacement and edit operations stay disabled pending a conflict-safe design against concurrent local changes. Workspace tools currently permit direct-child filenames only. Creates require same-volume owner-private staging. Remaining work includes full file-tool coverage, audit history, complete negative/security tests, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.

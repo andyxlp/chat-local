@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict'
+import { request } from 'node:http'
+import { link, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+import { connectHarness } from './support/mcp-harness.mjs'
+import { startLocalAlpha } from '../src/core/local-alpha.mjs'
+
+function control(socketPath, path, options = {}) {
+  return new Promise((resolve, reject) => {
+    const { body, ...requestOptions } = options
+    const req = request({ socketPath, path, ...requestOptions }, async response => {
+      let body = ''
+      for await (const chunk of response) body += chunk
+      resolve({ status: response.statusCode, body })
+    })
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+
+test('fresh local service keeps remote disabled and control private', async t => {
+  const stateDirectory = await mkdtemp('/tmp/chatlocal-alpha-')
+  t.after(() => rm(stateDirectory, { recursive: true, force: true }))
+  const service = await startLocalAlpha(stateDirectory)
+  t.after(() => service.close())
+  const socket = join(stateDirectory, 'control.sock')
+  assert.equal((await control(socket, '/status')).status, 401)
+  const headers = { authorization: service.controlAuthorization }
+  const status = await control(socket, '/status', { headers })
+  assert.equal(status.status, 200)
+  assert.deepEqual(JSON.parse(status.body), { remoteEnabled: false, mode: 'review', workspaceId: null })
+  assert.equal((await control(socket, '/status', { headers: { ...headers, origin: 'https://example.invalid' } })).status, 403)
+  assert.equal((await control(socket, '/status', { headers: { ...headers, host: 'example.invalid' } })).status, 403)
+  assert.equal((await fetch(new URL('/status', service.mcpUrl))).status, 404)
+  assert.equal((await fetch(service.mcpUrl)).status, 401)
+})
+
+test('OAuth authorization waits for a matching local approval before issuing a code', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-alpha-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const state = join(directory, 'state')
+  await mkdir(state, { mode: 0o700 })
+  const workspace = join(directory, 'workspace')
+  await mkdir(workspace)
+  await writeFile(join(workspace, 'sample.txt'), 'local fixture')
+  await symlink('sample.txt', join(workspace, 'link.txt'))
+  const external = join(directory, 'outside.txt')
+  await writeFile(external, 'outside fixture')
+  await link(external, join(workspace, 'hardlink.txt'))
+  await writeFile(join(workspace, '.env'), 'SYNTHETIC=true')
+  const redirect = 'https://example.invalid/callback'
+  const config = { workspace, client: {
+    client_id: 'fixture-client', redirect_uris: [redirect], token_endpoint_auth_method: 'none',
+  } }
+  let service = await startLocalAlpha(state, config)
+  t.after(() => service.close())
+  const { createHash } = await import('node:crypto')
+  const verifier = 'v'.repeat(48)
+  const params = new URLSearchParams({
+    client_id: 'fixture-client', redirect_uri: redirect, response_type: 'code',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256', resource: service.mcpUrl.href, scope: 'workspace',
+    state: 'fixture-state',
+  })
+  const cookies = new Map()
+  const browser = async (path, options = {}) => {
+    const response = await fetch(new URL(path, service.mcpUrl), {
+      ...options, redirect: 'manual',
+      headers: { ...options.headers, cookie: [...cookies.values()].join('; ') },
+    })
+    for (const value of response.headers.getSetCookie()) {
+      const cookie = value.split(';')[0]
+      cookies.set(cookie.split('=')[0], cookie)
+    }
+    return response
+  }
+  let response = await browser('/auth?' + params)
+  assert.equal(response.status, 303, await response.clone().text())
+  const interaction = response.headers.get('location')
+  assert.match(interaction, /^\/pair\//)
+  response = await browser(interaction)
+  assert.equal(response.status, 200)
+  const pairing = await response.json()
+  const continuation = { method: 'POST', headers: { origin: service.mcpUrl.origin } }
+  assert.equal((await browser(interaction, continuation)).status, 409)
+  const socket = join(state, 'control.sock')
+  const post = (path, input) => control(socket, path, {
+    method: 'POST',
+    headers: { authorization: service.controlAuthorization, 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  assert.equal((await post('/mode', { mode: 'edit' })).status, 204)
+  const approve = pairCode => post('/approve', { id: pairing.id, code: pairCode })
+  assert.equal((await approve('wrong')).status, 409)
+  assert.equal((await approve(pairing.code)).status, 204)
+  response = await browser(interaction, continuation)
+  assert.equal(response.status, 303)
+  response = await browser(response.headers.get('location'))
+  assert.equal(response.status, 303)
+  const callback = new URL(response.headers.get('location'))
+  assert.equal(callback.origin + callback.pathname, redirect)
+  assert.equal(callback.searchParams.get('state'), 'fixture-state')
+  const code = callback.searchParams.get('code')
+  assert.ok(code)
+  const token = async (grant, fields) => fetch(new URL('/token', service.mcpUrl), {
+    method: 'POST', body: new URLSearchParams({
+      client_id: 'fixture-client', resource: service.mcpUrl.href, grant_type: grant, ...fields,
+    }),
+  })
+  assert.equal((await token('authorization_code', {
+    code, code_verifier: 'x'.repeat(48), redirect_uri: redirect,
+  })).status, 400)
+  response = await token('authorization_code', { code, code_verifier: verifier, redirect_uri: redirect })
+  assert.equal(response.status, 200, await response.clone().text())
+  const tokens = await response.json()
+  assert.ok(tokens.access_token)
+  assert.ok(tokens.refresh_token)
+  const call = async (name, args) => {
+    const result = await fetch(service.mcpUrl, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + tokens.access_token,
+        accept: 'application/json, text/event-stream', 'content-type': 'application/json',
+        'mcp-protocol-version': '2025-11-25',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    })
+    const text = await result.text()
+    assert.equal(result.status, 200, text)
+    return JSON.parse(result.headers.get('content-type').startsWith('text/event-stream')
+      ? text.split('\n').find(line => line.startsWith('data: ')).slice(6) : text).result
+  }
+  assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
+  const { client } = await connectHarness({ url: service.mcpUrl, authorization: 'Bearer ' + tokens.access_token })
+  try {
+    assert.equal((await client.callTool({ name: 'read_file', arguments: { path: 'sample.txt' } })).content[0].text,
+      'local fixture')
+  } finally {
+    await client.close()
+  }
+  for (const path of ['link.txt', 'hardlink.txt', '.env', '../outside.txt', external]) {
+    assert.equal((await call('read_file', { path })).isError, true)
+  }
+  assert.equal((await call('write_file', { path: 'new.txt', content: 'new fixture' })).isError, undefined)
+  assert.equal(await readFile(join(workspace, 'new.txt'), 'utf8'), 'new fixture')
+  const race = await Promise.all(['first', 'second'].map(content =>
+    call('write_file', { path: 'race.txt', content })))
+  assert.equal(race.filter(result => !result.isError).length, 1)
+  assert.equal(race.filter(result => result.structuredContent.code === 'VERSION_CONFLICT').length, 1)
+  assert.equal((await call('write_file', { path: 'sample.txt', content: 'overwrite' })).structuredContent.code,
+    'VERSION_CONFLICT')
+  assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), 'local fixture')
+  assert.equal((await post('/mode', { mode: 'review' })).status, 204)
+  assert.equal((await call('write_file', { path: 'review.txt', content: 'denied' })).structuredContent.code,
+    'POLICY_DENIED')
+  const port = Number(service.mcpUrl.port)
+  await service.close()
+  service = await startLocalAlpha(state, { ...config, port })
+  const bearer = { authorization: 'Bearer ' + tokens.access_token }
+  assert.equal((await fetch(service.mcpUrl, { headers: bearer })).status, 403)
+  assert.equal((await post('/mode', { mode: 'review' })).status, 204)
+  assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
+  response = await token('refresh_token', { refresh_token: tokens.refresh_token })
+  assert.equal(response.status, 200, await response.clone().text())
+  const rotated = await response.json()
+  assert.notEqual(rotated.refresh_token, tokens.refresh_token)
+  assert.equal((await token('refresh_token', { refresh_token: tokens.refresh_token })).status, 400)
+  assert.equal((await token('refresh_token', { refresh_token: rotated.refresh_token })).status, 400)
+  assert.equal((await fetch(service.mcpUrl, { headers: bearer })).status, 401)
+})
