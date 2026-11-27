@@ -32,6 +32,23 @@ static int same_private_state(int fd, const char *path, const struct stat *appro
         (current.st_mode & 0777) == 0700 && same_root(fd, path, approved);
 }
 
+static int staging_name(const char *name) {
+    const char prefix[] = ".chatlocal-";
+    size_t prefix_len = sizeof(prefix) - 1;
+    if (strncmp(name, prefix, prefix_len)) return 0;
+    const char *suffix = name + prefix_len;
+    return strlen(suffix) == 24 && strspn(suffix, "0123456789abcdef") == 24;
+}
+
+static int discard_staged_file(int stage, const char *name) {
+    struct stat entry;
+    if (!staging_name(name)) return 1;
+    if (fstatat(stage, name, &entry, AT_SYMLINK_NOFOLLOW)) return errno != ENOENT;
+    if (!S_ISREG(entry.st_mode) || (entry.st_mode & 0777) != 0600 || entry.st_nlink != 1 ||
+        entry.st_uid != getuid()) return 1;
+    return unlinkat(stage, name, 0) != 0;
+}
+
 static ssize_t read_bounded(int fd, unsigned char *buffer) {
     size_t size = 0;
     while (size <= LIMIT) {
@@ -162,20 +179,14 @@ static int same_directory(int root, const char *path, dev_t device, int director
 }
 
 int main(int argc, char **argv) {
-    if (argc != 9 && argc != 10) return 1;
+    if (argc != 9 && argc != 11) return 1;
     const char *action = argv[1], *root = argv[2], *name = argv[8];
     int list = !strcmp(action, "list");
     int create = !strcmp(action, "create");
-    if (argc != (create ? 10 : 9)) return 1;
+    if (argc != (create ? 11 : 9)) return 1;
     int info = !strcmp(action, "info");
     int root_info = info && !strcmp(name, ".");
     if (strlen(name) > 512 || (create && !safe_name(name))) return 1;
-    struct stat approved = {
-        .st_dev = (dev_t)strtoull(argv[3], NULL, 10),
-        .st_ino = (ino_t)strtoull(argv[4], NULL, 10)
-    };
-    int rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
-    if (rootfd < 0 || !same_root(rootfd, root, &approved)) return 1;
     const char *staging = argv[5];
     struct stat staging_identity = {
         .st_dev = (dev_t)strtoull(argv[6], NULL, 10),
@@ -183,6 +194,13 @@ int main(int argc, char **argv) {
     };
     int stage = open(staging, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
     if (stage < 0 || !same_private_state(stage, staging, &staging_identity)) return 1;
+    if (!strcmp(action, "discard")) return discard_staged_file(stage, name);
+    struct stat approved = {
+        .st_dev = (dev_t)strtoull(argv[3], NULL, 10),
+        .st_ino = (ino_t)strtoull(argv[4], NULL, 10)
+    };
+    int rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+    if (rootfd < 0 || !same_root(rootfd, root, &approved)) return 1;
     char parent_path[513] = "";
     if (!list && !root_info) {
         const char *slash = strrchr(name, '/');
@@ -253,8 +271,8 @@ int main(int argc, char **argv) {
     unsigned long size = strtoul(argv[9], &end, 10);
     if (end == argv[9] || *end || size > LIMIT || read_exact(STDIN_FILENO, buffer, size)) return 1;
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return 1;
-    char temp[64];
-    snprintf(temp, sizeof(temp), ".chatlocal-%08x%08x%08x", arc4random(), arc4random(), arc4random());
+    const char *temp = argv[10];
+    if (!staging_name(temp)) return 1;
     int fd = openat(stage, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return 1;
     struct stat pinned, named;

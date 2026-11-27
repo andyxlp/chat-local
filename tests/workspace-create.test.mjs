@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -17,10 +17,12 @@ async function withStagedCreate(t, verify) {
   const [workspaceIdentity, stateIdentity] = await Promise.all([lstat(root), lstat(state)])
   const content = Buffer.from('synthetic staged bytes')
   const helper = fileURLToPath(new URL('../build/workspace-file', import.meta.url))
-  const child = spawn(helper, [
-    'create', root, String(workspaceIdentity.dev), String(workspaceIdentity.ino),
-    state, String(stateIdentity.dev), String(stateIdentity.ino), 'new.txt', String(content.length),
-  ], { stdio: ['pipe', 'pipe', 'ignore'], timeout: 3000 })
+  const dirs = [root, String(workspaceIdentity.dev), String(workspaceIdentity.ino),
+    state, String(stateIdentity.dev), String(stateIdentity.ino)]
+  const stageName = '.chatlocal-0123456789abcdef01234567'
+  const child = spawn(helper, ['create', ...dirs, 'new.txt', String(content.length), stageName], {
+    stdio: ['pipe', 'pipe', 'ignore'], timeout: 3000,
+  })
   child.stdin.on('error', () => child.kill())
   const closed = once(child, 'close')
   try {
@@ -30,10 +32,15 @@ async function withStagedCreate(t, verify) {
       closed.then(() => 'helper closed'),
     ])
     assert.equal(ready, 'R')
-    await verify({ root, state, closed, finish(confirmation) {
-      child.stdin.end(confirmation)
-      return closed
-    } })
+    await verify({
+      root, state, closed, stageName,
+      kill: () => child.kill('SIGKILL'),
+      discard: () => execFileSync(helper, ['discard', ...dirs, stageName], { timeout: 1000 }),
+      finish(confirmation) {
+        child.stdin.end(confirmation)
+        return closed
+      },
+    })
   } finally {
     child.stdin.end()
     await closed
@@ -46,6 +53,24 @@ test('native create discards its staged file if the daemon closes before authori
     await assert.rejects(lstat(join(root, 'new.txt')), { code: 'ENOENT' })
     assert.deepEqual(await finish(), [1, null])
     assert.deepEqual(await readdir(state), [])
+    assert.deepEqual(await readdir(root), [])
+  })
+})
+
+test('the native recovery action removes only the assigned file left by a killed helper', async t => {
+  await withStagedCreate(t, async ({ root, state, stageName, closed, kill, discard }) => {
+    assert.equal(kill(), true)
+    assert.deepEqual(await closed, [null, 'SIGKILL'])
+    assert.equal(await readFile(join(state, stageName), 'utf8'), 'synthetic staged bytes')
+    const kept = '.chatlocal-abcdef0123456789abcdef01'
+    await writeFile(join(state, kept), 'unrelated fixture', { mode: 0o600 })
+    discard()
+    assert.deepEqual(await readdir(state), [kept])
+    assert.equal(await readFile(join(state, kept), 'utf8'), 'unrelated fixture')
+    await symlink(kept, join(state, stageName))
+    assert.throws(discard)
+    assert.equal((await lstat(join(state, stageName))).isSymbolicLink(), true)
+    assert.equal(await readFile(join(state, kept), 'utf8'), 'unrelated fixture')
     assert.deepEqual(await readdir(root), [])
   })
 })

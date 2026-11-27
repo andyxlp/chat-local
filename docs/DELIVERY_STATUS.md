@@ -261,6 +261,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S06/S16/R06/T06/T22. After staging, the native helper waits up to one second for the daemon's commit signal. A timeout discards the staged bytes and leaves the destination absent. The existing three-second subprocess timeout still bounds the whole operation.
 - The [native create regression](../tests/workspace-create.test.mjs) held the daemon pipe open without authorizing commit. Before the fix the helper reached the outer `SIGTERM` timeout. It now exits normally with an error after about one second, leaving both directories empty. The focused suite passed 7/7 and `npm test` passed 28/28 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Forced termination during staging or a filesystem stall before the commit wait can still leave an owner-private staging file.
 
+### Reclaim an individual staged file after helper termination
+
+- Partial S08/S16/R06/T08/T22. The daemon assigns a random staging name for each create. If a signal terminates the helper and the daemon is still running, it attempts a bounded native cleanup of that exact name. Cleanup requires the pinned owner-private state directory and an owner-only, regular, single-link file. It does not scan the directory or act on caller-supplied paths.
+- The native fixture killed a helper after staging and verified that the cleanup operation removed its file, preserved another similarly named file, and rejected a symlink. `npm test` passed 29/29 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Simultaneous loss of the daemon and helper, power interruption, or an unavailable state directory can still leave private staging bytes.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -58,8 +59,9 @@ export async function openWorkspace(path, stateDirectory) {
     if (input.length > limit) throw new Error('File too large')
     signal?.throwIfAborted()
     const creating = action === 'create'
+    const stagingName = creating ? '.chatlocal-' + randomBytes(12).toString('hex') : undefined
     const command = [action, ...args, name]
-    if (creating) command.push(String(input.length))
+    if (creating) command.push(String(input.length), stagingName)
     return new Promise((resolve, reject) => {
       const child = spawn(helper, command, {
         signal: creating ? undefined : signal, timeout: 3000, stdio: ['pipe', 'pipe', 'ignore'], env: {},
@@ -81,8 +83,14 @@ export async function openWorkspace(path, stateDirectory) {
       })
       child.stdin.on('error', () => child.kill())
       child.on('error', reject)
-      child.on('close', code => {
+      child.on('close', async (code, killedBy) => {
         if (creating) signal?.removeEventListener('abort', cancelCreate)
+        if (stagingName && killedBy) {
+          const cleanup = spawn(helper, ['discard', ...args, stagingName], {
+            stdio: 'ignore', env: {}, timeout: 1000,
+          })
+          await once(cleanup, 'close').catch(() => {})
+        }
         if (code === 2 && creating) reject(new WorkspaceConflict('File already exists'))
         else if (code === 3) reject(new WorkspaceLimit('Workspace operation limit reached'))
         else if (code !== 0 || size > limit) reject(new Error('File unavailable'))
