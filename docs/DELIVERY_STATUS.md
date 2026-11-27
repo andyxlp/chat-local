@@ -96,6 +96,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial P11/F24/R10/S17/T15: the owner console previews JSON with loopback mode, workspace selection status, runtime, and counts for active grants and activity. The integration test confirms that the preview excludes bearer tokens, pairing codes, control credentials, URLs, client IDs, paths, filenames, and content. The MCP listener has no diagnostic route. Reporting stays local.
 - The CLI red test showed that a malformed synthetic registration could appear in an uncaught JSON exception. Startup now reports a controlled error for registration and directories or an occupied port/socket. The green CLI test verifies a nonzero exit and that stderr contains only the controlled registration error. Native copy/export UX and egress capture remain pending.
 
+### Workspace encoding and edit previews
+
+- `npm test` passed 12/12 on the Phase 1 environment above. `git diff --check` passed.
+- Partial F01/F02/F05/F07/T17: reads and search support UTF-8 and BOM-marked UTF-16LE/BE. Source hashes and sizes use original bytes. Raw byte ranges reject split encodings. The MCP fixture verifies UTF-16 ranges, both byte orders in a batch, recursive search, and a preview whose encoded hash preserves BOM, byte order, and unchanged CRLF line endings. The original file remained byte-for-byte unchanged. New-file writes still default to UTF-8. In-place commit remains unavailable.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

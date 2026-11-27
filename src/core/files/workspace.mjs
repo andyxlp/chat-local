@@ -78,10 +78,7 @@ export async function openWorkspace(path, stateDirectory) {
       if (!entry) throw new Error('File unavailable')
       return entry
     },
-    async read(name, signal) {
-      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-        .decode(await run('read', name, '', signal))
-    },
+    read: (name, signal) => run('read', name, '', signal),
     async create(name, content, signal) {
       await run('create', name, content, signal)
     },

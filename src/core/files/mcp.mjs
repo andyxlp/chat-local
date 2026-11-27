@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotocol/server'
+import { decodeWorkspaceText } from './text-file.mjs'
 import { WorkspaceConflict, WorkspaceLimit } from './workspace.mjs'
 import { workspaceDenial } from '../policy/workspace.mjs'
 
@@ -32,7 +33,7 @@ const page = (entries, { offset = 0, limit = 50 }) => ({
 })
 const hash = content => createHash('sha256').update(content).digest('hex')
 
-function selectRange(content, args) {
+function selectRange({ content, byteRange }, args) {
   const { start_line, end_line, offset, limit } = args
   if (start_line !== undefined || end_line !== undefined) {
     if (offset !== undefined || limit !== undefined || (end_line ?? Infinity) < (start_line ?? 1)) {
@@ -41,9 +42,7 @@ function selectRange(content, args) {
     return content.split(/(?<=\n)/u).slice((start_line ?? 1) - 1, end_line).join('').replace(/\r?\n$/, '')
   }
   if (offset === undefined && limit === undefined) return content
-  const bytes = Buffer.from(content)
-  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-    .decode(bytes.subarray(offset ?? 0, (offset ?? 0) + (limit ?? byteLimit)))
+  return byteRange(offset ?? 0, limit ?? byteLimit)
 }
 
 async function search(workspace, args, signal) {
@@ -69,7 +68,7 @@ async function search(workspace, args, signal) {
       }
       let content
       try {
-        content = await workspace.read(name, signal)
+        content = decodeWorkspaceText(await workspace.read(name, signal)).content
       } catch {
         signal.throwIfAborted()
         return
@@ -141,15 +140,16 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       inputSchema: schema({}), annotations: { readOnlyHint: true },
     }, 'read', () => result({ workspaceId: workspace.id }))
     register('read_file', {
-      description: 'Read a bounded UTF-8 file with optional line or byte range.',
+      description: 'Read a bounded UTF-8 or BOM-marked UTF-16 file with optional line or byte range.',
       inputSchema: schema({ path, ...ranges }, ['path']), annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => {
-      const content = await workspace.read(args.path, signal)
-      return { content: [{ type: 'text', text: selectRange(content, args) }],
-        structuredContent: { sha256: hash(content), size: Buffer.byteLength(content), encoding: 'utf-8' } }
+      const file = decodeWorkspaceText(await workspace.read(args.path, signal))
+      const content = selectRange(file, args)
+      if (Buffer.byteLength(content) > byteLimit) return failure('LIMIT_EXCEEDED')
+      return { content: [{ type: 'text', text: content }], structuredContent: file.metadata }
     })
     register('read_files', {
-      description: 'Read a bounded batch of approved UTF-8 files. Results follow input order.',
+      description: 'Read a bounded batch of approved text files. Results follow input order.',
       inputSchema: schema({ paths: array(path) }), annotations: { readOnlyHint: true },
     }, 'read', async ({ paths }, signal) => {
       const files = []
@@ -157,8 +157,8 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       for (const path of paths) {
         let file
         try {
-          const content = await workspace.read(path, signal)
-          file = { content, sha256: hash(content) }
+          const { content, metadata } = decodeWorkspaceText(await workspace.read(path, signal))
+          file = { content, ...metadata }
         } catch {
           signal.throwIfAborted()
           file = { code: 'FILE_UNAVAILABLE' }
@@ -178,7 +178,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       inputSchema: schema({ path }), annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => result(await workspace.info(args.path, signal)))
     register('search_files', {
-      description: 'Search approved UTF-8 text for a literal query with bounded recursive traversal.',
+      description: 'Search approved text for a literal query with bounded recursive traversal.',
       inputSchema: schema({ path, query: { type: 'string', minLength: 1, maxLength: 256 }, ...pageFields }, ['query']),
       annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => result(await search(workspace, args, signal)))
@@ -222,15 +222,16 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       }, ['path', 'expected_sha256', 'old_text', 'new_text']),
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', async (args, signal) => {
-      const content = await workspace.read(args.path, signal)
-      if (hash(content) !== args.expected_sha256.toLowerCase()) return failure('VERSION_CONFLICT')
+      const file = decodeWorkspaceText(await workspace.read(args.path, signal))
+      if (file.metadata.sha256 !== args.expected_sha256.toLowerCase()) return failure('VERSION_CONFLICT')
+      const { content } = file
       const start = content.indexOf(args.old_text)
       if (start < 0 || content.indexOf(args.old_text, start + 1) >= 0) return failure('EDIT_NOT_UNIQUE')
       const updated = content.slice(0, start) + args.new_text + content.slice(start + args.old_text.length)
-      const size = Buffer.byteLength(updated)
-      if (size > byteLimit) return failure('LIMIT_EXCEEDED')
+      const metadata = file.metadataForEdit(updated)
+      if (metadata.size > byteLimit || Buffer.byteLength(updated) > byteLimit) return failure('LIMIT_EXCEEDED')
       if (args.preview !== true) return failure('REPLACEMENT_UNAVAILABLE')
-      return { content: [{ type: 'text', text: updated }], structuredContent: { sha256: hash(updated), size } }
+      return { content: [{ type: 'text', text: updated }], structuredContent: metadata }
     })
     return server
   }, { legacy: 'stateless', maxRequestBodySize }), { maxRequestBodySize })

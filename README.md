@@ -4,7 +4,7 @@
 
 ChatLocal is a planned lightweight, independently maintained macOS bridge that lets approved cloud AI clients use your local workspace through MCP: read, edit, search, create files, run local commands when authorized, and manage jobs.
 
-**Status: loopback-only development alpha.** Authenticated MCP supports bounded UTF-8 reads, metadata, listings, search, atomic creation, batch operations, and hash-checked edit previews. Existing-file replacement, independent review, the native app, and live connector validation are pending. Do not run the original Easy MCP reference code or deploy it publicly. Its known OAuth authorization flaw remains in that historical snapshot.
+**Status: loopback-only development alpha.** Authenticated MCP supports bounded UTF-8 and BOM-marked UTF-16 reads, metadata, listings, search, atomic creation, batch operations, and hash-checked edit previews. Existing-file replacement, independent review, the native app, and live connector validation are pending. Do not run the original Easy MCP reference code or deploy it publicly. Its known OAuth authorization flaw remains in that historical snapshot.
 
 ## Start here (Codex or any implementation agent)
 
@@ -26,9 +26,9 @@ Use an Apple Silicon Mac with Apple Command Line Tools and the Node version in `
 
 Run `npm run alpha -- STATE_DIR WORKSPACE STATE_DIR/client.json`. The default listener is `127.0.0.1:47382`. Use the same port and directory on restart to retain grant bindings. Local commands printed on launch include `mode review`, `mode edit`, `approve REQUEST CODE`, `grants`, `revoke GRANT`, and `mode off`. Use `diagnostics` to preview a shareable local report. Use `activity` to view local operation names, outcomes, and timestamps. `clear-activity` clears that history. History keeps up to 1,000 events for seven days. The service starts off. To select a different folder for this run, use `workspace ABSOLUTE_PATH` locally. Selection pauses MCP and clears pending pairing approvals. Enable Review or Edit and approve a grant scoped to the selected folder. Use the desired workspace path when launching again. Open the pairing request in a browser, match its request and code in the local console, then continue in the browser. Run `npm test` for a fully synthetic flow that needs no real account or redirect server.
 
-Reads, listings, metadata, and search accept nested relative paths. Edit mode creates new files at the workspace root using owner-private staging on the same volume. Batch writes preflight names and sizes, then report individual outcomes. Earlier successes can persist after later failures.
+Reads, listings, metadata, and search accept nested relative paths. Read hashes cover original bytes, including any BOM. Byte offsets refer to the raw file. Results omit the BOM from displayed text and reject ranges that split encoded characters. Edit mode creates new files at the workspace root using owner-private staging on the same volume. Batch writes preflight names and sizes, then report individual outcomes. Earlier successes can persist after later failures.
 
-For an edit preview, obtain `sha256` from `read_file` and call `edit_file` with `path`, `expected_sha256`, `old_text`, `new_text`, and `preview: true`. A stale hash returns `VERSION_CONFLICT`. In-place commits return `REPLACEMENT_UNAVAILABLE` when the hash matches. Save preview text under a new root filename using `write_file` to preserve the original.
+For an edit preview, obtain `sha256` from `read_file` and call `edit_file` with `path`, `expected_sha256`, `old_text`, `new_text`, and `preview: true`. A stale hash returns `VERSION_CONFLICT`. In-place commits return `REPLACEMENT_UNAVAILABLE` when the hash matches. Save preview text under a new root filename using `write_file` to preserve the original. New files use UTF-8.
 
 The alpha binds only to loopback. Keep it there until the security gates pass.
 

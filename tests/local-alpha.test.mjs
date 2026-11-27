@@ -213,6 +213,40 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(nested.files[1].code, 'FILE_UNAVAILABLE')
   assert.equal((await call('read_file', { path: 'notes/nested.txt', start_line: 2, end_line: 2 })).content[0].text,
     'local fixture in notes')
+  const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Alpha\r\nBravo', 'utf16le')])
+  await writeFile(join(workspace, 'notes', 'wide.txt'), utf16)
+  const expectedWideHash = createHash('sha256').update(utf16).digest('hex')
+  const wide = await call('read_file', { path: 'notes/wide.txt' })
+  assert.equal(wide.content[0].text, 'Alpha\r\nBravo')
+  assert.deepEqual(wide.structuredContent, { sha256: expectedWideHash, size: utf16.length, encoding: 'utf-16le', bom: true })
+  const rawRange = await call('read_file', { path: 'notes/wide.txt', offset: 2, limit: 10 })
+  assert.equal(rawRange.content[0].text, 'Alpha')
+  assert.equal(rawRange.structuredContent.sha256, expectedWideHash)
+  const split = await call('read_file', { path: 'notes/wide.txt', offset: 3, limit: 1 })
+  assert.equal(split.structuredContent.code, 'INVALID_RANGE')
+  const utf16be = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('Alpha\r\nBravo', 'utf16le').swap16()])
+  await writeFile(join(workspace, 'notes', 'big-endian.txt'), utf16be)
+  const wideBatch = (await call('read_files', { paths: ['notes/wide.txt', 'notes/big-endian.txt'] }))
+    .structuredContent.files
+  assert.deepEqual(wideBatch.map(file => file.encoding), ['utf-16le', 'utf-16be'])
+  assert.deepEqual(wideBatch.map(file => file.content), ['Alpha\r\nBravo', 'Alpha\r\nBravo'])
+  const wideEdit = await call('edit_file', {
+    path: 'notes/big-endian.txt', expected_sha256: wideBatch[1].sha256,
+    old_text: 'Bravo', new_text: 'Charlie', preview: true,
+  })
+  assert.equal(wideEdit.content[0].text, 'Alpha\r\nCharlie')
+  const previewBytes = Buffer.concat([
+    Buffer.from([0xfe, 0xff]), Buffer.from('Alpha\r\nCharlie', 'utf16le').swap16(),
+  ])
+  assert.deepEqual(wideEdit.structuredContent, {
+    sha256: createHash('sha256').update(previewBytes).digest('hex'),
+    size: previewBytes.length, encoding: 'utf-16be', bom: true,
+  })
+  assert.deepEqual(await readFile(join(workspace, 'notes', 'big-endian.txt')), utf16be)
+  const wideSearch = await call('search_files', { path: 'notes', query: 'Bravo' })
+  assert.deepEqual(wideSearch.structuredContent.entries.map(entry => entry.path),
+    ['notes/big-endian.txt', 'notes/wide.txt'])
+
   assert.equal((await call('get_file_info', { path: 'notes' })).structuredContent.type, 'directory')
   assert.equal((await call('get_file_info', { path: 'notes/credentials.txt' })).isError, true)
   assert.deepEqual((await call('search_files', { query: 'local fixture' })).structuredContent.entries
