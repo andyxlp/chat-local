@@ -296,6 +296,8 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(callback.searchParams.get('iss'), metadata.issuer)
   const code = callback.searchParams.get('code')
   assert.ok(code)
+  const oauthDatabase = join(state, 'oauth.sqlite')
+  assert.equal((await readFile(oauthDatabase)).includes(code), false)
   const token = async (grant, fields, requestedResource = service.mcpUrl.href) => {
     const body = new URLSearchParams({ client_id: 'fixture-client', grant_type: grant, ...fields })
     if (requestedResource !== null) body.append('resource', requestedResource)
@@ -311,6 +313,10 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const tokens = await response.json()
   assert.ok(tokens.access_token)
   assert.ok(tokens.refresh_token)
+  const storedOAuth = await readFile(oauthDatabase)
+  for (const credential of [code, tokens.access_token, tokens.refresh_token]) {
+    assert.equal(storedOAuth.includes(credential), false)
+  }
   const proxyHeaders = {
     forwarded: 'for=127.0.0.1;host=localhost;proto=https',
     'x-forwarded-for': '127.0.0.1', 'x-forwarded-host': 'localhost', 'x-forwarded-proto': 'https',

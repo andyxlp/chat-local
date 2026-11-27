@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
@@ -28,6 +28,43 @@ test('OAuth adapter persists atomic consumption and family revocation across res
   } finally {
     store.close()
   }
+})
+
+test('opening an older store removes duplicate plaintext credentials and preserves lookup', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-opaque-keys-')
+  t.after(() => rm(directory, { force: true, recursive: true }))
+  const path = join(directory, 'oauth.sqlite')
+  const credentials = new Map([
+    ['AuthorizationCode', 'synthetic-authorization-code'],
+    ['AccessToken', 'synthetic-access-token'],
+    ['RefreshToken', 'synthetic-refresh-token'],
+  ])
+  const initial = openOAuthStore(path)
+  try {
+    for (const [model, id] of credentials) await new initial.Adapter(model).upsert(id, { jti: id }, 60)
+  } finally {
+    initial.close()
+  }
+  const legacy = new DatabaseSync(path)
+  try {
+    const restore = legacy.prepare("UPDATE oauth_records SET payload = json_set(payload, '$.jti', ?) WHERE model = ?")
+    for (const [model, id] of credentials) restore.run(id, model)
+  } finally {
+    legacy.close()
+  }
+  const snapshot = await readFile(path)
+  for (const id of credentials.values()) assert.equal(snapshot.includes(id), true)
+
+  const migrated = openOAuthStore(path)
+  try {
+    for (const [model, id] of credentials) {
+      assert.equal((await new migrated.Adapter(model).find(id)).jti, id)
+    }
+  } finally {
+    migrated.close()
+  }
+  const cleaned = await readFile(path)
+  for (const id of credentials.values()) assert.equal(cleaned.includes(id), false)
 })
 
 test('workspace grant records fail closed when a stored binding has invalid shape or identity', async t => {

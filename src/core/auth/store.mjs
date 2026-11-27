@@ -4,6 +4,7 @@ import { openActivity } from '../audit/activity.mjs'
 
 const now = () => Math.floor(Date.now() / 1000)
 const digest = value => createHash('sha256').update(value).digest('hex')
+const credentialModels = new Set(['AuthorizationCode', 'AccessToken', 'RefreshToken'])
 
 export class OAuthStateUnavailable extends Error {}
 
@@ -51,11 +52,17 @@ function initializeStore(db, onGrantRevoked) {
     LIMIT 1
   `).get()
   if (invalidPayload) throw new Error('OAuth record payload is invalid')
+  const models = [...credentialModels]
+  db.prepare(`
+    UPDATE oauth_records SET payload = json_remove(payload, '$.jti')
+    WHERE model IN (${models.map(() => '?').join(', ')}) AND json_type(payload, '$.jti') IS NOT NULL
+  `).run(...models)
   const select = 'SELECT id, grant_id, payload, consumed FROM oauth_records'
-  const decode = (row, model) => {
+  const decode = (row, model, suppliedId) => {
     if (!row) return undefined
     const payload = JSON.parse(row.payload)
     if (model === 'WorkspaceGrant') validateWorkspaceGrant(payload, row.id, row.grant_id)
+    if (credentialModels.has(model) && suppliedId !== undefined) payload.jti = suppliedId
     if (row.consumed !== null) payload.consumed = row.consumed
     return payload
   }
@@ -86,13 +93,18 @@ function initializeStore(db, onGrantRevoked) {
       const key = digest(id)
       if (!Number.isSafeInteger(expiresIn) || expiresIn <= 0) throw new Error('Invalid OAuth record lifetime')
       if (this.model === 'WorkspaceGrant') validateWorkspaceGrant(payload, key, key)
+      let stored = payload
+      if (credentialModels.has(this.model)) {
+        stored = { ...payload }
+        delete stored.jti
+      }
       db.exec('BEGIN IMMEDIATE')
       try {
         sweep.run(time)
         if (!find.get(this.model, key, time) && count.get().total >= 10_000) {
           throw new Error('OAuth store capacity reached')
         }
-        put.run(this.model, key, JSON.stringify(payload), time + expiresIn,
+        put.run(this.model, key, JSON.stringify(stored), time + expiresIn,
           payload.grantId ? digest(payload.grantId) : null,
           payload.uid ? digest(payload.uid) : null,
           payload.userCode ? digest(payload.userCode) : null)
@@ -103,7 +115,8 @@ function initializeStore(db, onGrantRevoked) {
       }
     }
 
-    async find(id) { return decode(find.get(this.model, digest(id), now()), this.model) }
+    // The provider needs jti to consume opaque credentials. Restore it from the validated lookup key.
+    async find(id) { return decode(find.get(this.model, digest(id), now()), this.model, id) }
     async findByUid(uid) { return decode(findUid.get(this.model, digest(uid), now()), this.model) }
     async findByUserCode(code) { return decode(findUserCode.get(this.model, digest(code), now()), this.model) }
     async destroy(id) { remove.run(this.model, digest(id)) }

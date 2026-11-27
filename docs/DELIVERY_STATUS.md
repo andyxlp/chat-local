@@ -301,6 +301,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S02/S07/T02/T07. A valid loopback MCP bearer receives 404 for all eleven private control routes even with forwarded headers. The Unix socket rejects that bearer, and the TCP listener does not expose the control route even when given the disposable fixture's valid local credential. The Unix listener rejects browser fetch metadata. The TCP listener rejects a forged Host or Origin even when headers claim a trusted proxy value.
 - The Host check uses Node's raw HTTP request API because `fetch` retained the URL-derived Host. `node --test tests/local-alpha.test.mjs` passed 3/3, `npm test` passed 30/30, and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This is loopback evidence. Actual tunnel ingress behavior remains unverified.
 
+### Remove duplicate plaintext OAuth credentials from persisted payloads
+
+- Partial S05/S17/T05/T15. The pinned provider includes the opaque identifier as `jti` inside authorization-code, access-token, and refresh-token payloads. ChatLocal now omits that field when writing those records and supplies it to the provider from the presented value only after its hash matches a stored record. Startup removes the duplicate field from older records with SQLite secure deletion enabled. Other provider models keep their existing fields.
+- The pre-fix loopback fixture found an unredeemed code in the main database file. It now checks that the code and issued access and refresh tokens are absent from that file, with successful authorization, restart, refresh, replay rejection and revocation. A separate migration fixture verified that older plaintext identifiers disappeared from the main database while all three credential types remained usable through their hashed lookup keys. `npm test` passed 31/31 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Historical backups, snapshots, and unmanaged copies are outside this migration.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
