@@ -181,6 +181,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial F01–F05/F07/T17. Text reads and edit previews reject decoded NUL characters and malformed text with `INVALID_TEXT_ENCODING`. A byte range cannot return a text prefix from such a file. Batch reads report encoding failures per item, search skips those files, and new text writes reject embedded NUL characters. BOM-marked UTF-16 continues to work because validation checks decoded characters.
 - The loopback regression first failed on a ranged read of synthetic NUL-containing content, then passed after validation moved to the shared text codec. `node --test tests/local-alpha.test.mjs` passed 2/2. `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. F29 binary transfer remains pending.
 
+### Preserve CRLF in multiline edit previews
+
+- Partial F05/T17. Matching still requires exact, unique original text and its expected SHA-256. In a consistently CRLF file, the preview converts bare LF in replacement text to CRLF. Mixed-ending files retain the replacement text as supplied. The preview hash describes the actual encoded output.
+- The loopback test first reproduced mixed line endings in a CRLF UTF-16BE preview, then verified the corrected preview, its hash and exact copied bytes, and preserved original bytes. It also verified a mixed-ending preview. `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. In-place replacement remains open.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

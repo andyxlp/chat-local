@@ -343,11 +343,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.deepEqual(wideBatch.map(file => file.content), ['Alpha\r\nBravo', 'Alpha\r\nBravo'])
   const wideEdit = await call('edit_file', {
     path: 'notes/big-endian.txt', expected_sha256: wideBatch[1].sha256,
-    old_text: 'Bravo', new_text: 'Charlie', preview: true,
+    old_text: 'Bravo', new_text: 'Charlie\nDelta\r\nEcho', preview: true,
   })
-  assert.equal(wideEdit.content[0].text, 'Alpha\r\nCharlie')
+  assert.equal(wideEdit.content[0].text, 'Alpha\r\nCharlie\r\nDelta\r\nEcho')
   const previewBytes = Buffer.concat([
-    Buffer.from([0xfe, 0xff]), Buffer.from('Alpha\r\nCharlie', 'utf16le').swap16(),
+    Buffer.from([0xfe, 0xff]), Buffer.from('Alpha\r\nCharlie\r\nDelta\r\nEcho', 'utf16le').swap16(),
   ])
   assert.deepEqual(wideEdit.structuredContent, {
     sha256: createHash('sha256').update(previewBytes).digest('hex'),
@@ -375,6 +375,13 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const wideSearch = await call('search_files', { path: 'notes', query: 'Bravo' })
   assert.deepEqual(wideSearch.structuredContent.entries.map(entry => entry.path),
     ['notes/big-endian.txt', 'notes/wide.txt'])
+  const mixedEndings = 'first\r\nsecond\nthird'
+  await writeFile(join(workspace, 'notes', 'mixed.txt'), mixedEndings)
+  const mixedEdit = await call('edit_file', {
+    path: 'notes/mixed.txt', expected_sha256: createHash('sha256').update(mixedEndings).digest('hex'),
+    old_text: 'second', new_text: 'next\nlast', preview: true,
+  })
+  assert.equal(mixedEdit.content[0].text, 'first\r\nnext\nlast\nthird')
 
   assert.equal((await call('get_file_info', { path: 'notes' })).structuredContent.type, 'directory')
   assert.equal((await call('get_file_info', { path: 'notes/credentials.txt' })).isError, true)

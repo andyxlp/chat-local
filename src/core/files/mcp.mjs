@@ -240,7 +240,9 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       const { content } = file
       const start = content.indexOf(args.old_text)
       if (start < 0 || content.indexOf(args.old_text, start + 1) >= 0) return failure('EDIT_NOT_UNIQUE')
-      const updated = content.slice(0, start) + args.new_text + content.slice(start + args.old_text.length)
+      const usesCRLF = content.includes('\r\n') && !/(?<!\r)\n|\r(?!\n)/u.test(content)
+      const replacement = usesCRLF ? args.new_text.replace(/(?<!\r)\n/gu, '\r\n') : args.new_text
+      const updated = content.slice(0, start) + replacement + content.slice(start + args.old_text.length)
       const metadata = file.metadataForEdit(updated)
       if (metadata.size > byteLimit || Buffer.byteLength(updated) > byteLimit) return failure('LIMIT_EXCEEDED')
       if (args.preview !== true) return failure('REPLACEMENT_UNAVAILABLE')
