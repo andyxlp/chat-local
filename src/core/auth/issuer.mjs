@@ -1,9 +1,10 @@
-import { generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import Provider, { errors, interactionPolicy } from 'oidc-provider'
 
 const pairingLifetime = 180
 const owner = 'local-owner'
 const scope = 'workspace'
+const fingerprintRedirect = uri => createHash('sha256').update(uri).digest('hex')
 
 function renderPairing(response, pairing, status = 200) {
   const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -28,15 +29,22 @@ ${description}
 export function createIssuer(resource, registration, adapter) {
   const clients = Array.isArray(registration) ? registration : [registration]
   if (!clients.length || clients.length > 8) throw new Error('Register between one and eight OAuth clients')
-  const clientIds = new Set()
+  const clientRedirects = new Map()
   for (const client of clients) {
     if (!client || typeof client.client_id !== 'string' || !client.client_id ||
-        clientIds.has(client.client_id) || !Array.isArray(client.redirect_uris) ||
+        clientRedirects.has(client.client_id) || !Array.isArray(client.redirect_uris) ||
         !client.redirect_uris.length || !client.redirect_uris.every(uri => {
+          if (typeof uri !== 'string') return false
           const url = new URL(uri)
           return url.protocol === 'https:' && !url.username && !url.password && !url.hash
         })) throw new Error('Each OAuth client needs a unique ID and exact HTTPS redirect')
-    clientIds.add(client.client_id)
+    clientRedirects.set(client.client_id, new Set(client.redirect_uris.map(fingerprintRedirect)))
+  }
+  const workspaceGrants = new adapter('WorkspaceGrant')
+  function matchesRegistration(binding, clientId) {
+    const redirects = clientRedirects.get(clientId)
+    return binding && redirects && (binding.clientId === undefined || binding.clientId === clientId) &&
+      (binding.redirectDigest === undefined || redirects.has(binding.redirectDigest))
   }
   const policy = interactionPolicy.base()
   policy.add(new interactionPolicy.Prompt({ name: 'chatlocal' },
@@ -58,9 +66,16 @@ export function createIssuer(resource, registration, adapter) {
         defaultResource() {
           throw new errors.InvalidTarget('Exactly one resource indicator is required')
         },
-        getResourceServerInfo(ctx, indicator) {
+        async getResourceServerInfo(ctx, indicator) {
           if (indicator !== resource.href || ctx.oidc.params.resource !== resource.href) {
             throw new errors.InvalidTarget('Unexpected resource indicator')
+          }
+          const grant = ctx.oidc.grant
+          if (ctx.oidc.route === 'token' && grant) {
+            const binding = await workspaceGrants.find(grant.jti)
+            if (!matchesRegistration(binding, grant.clientId) || binding.expiresAt <= Date.now()) {
+              throw new errors.InvalidGrant('Workspace approval unavailable')
+            }
           }
           return { scope, audience: resource.href, accessTokenFormat: 'opaque', accessTokenTTL: 900 }
         },
@@ -91,7 +106,6 @@ export function createIssuer(resource, registration, adapter) {
   })
   // Koa's default error listener prints exceptions for client disconnects.
   provider.silent = true
-  const workspaceGrants = new adapter('WorkspaceGrant')
   const tokenLifetime = 90 * 86400
   const pending = new Map()
   const handle = provider.callback()
@@ -116,12 +130,12 @@ export function createIssuer(resource, registration, adapter) {
       const match = /^Bearer ([a-zA-Z0-9_-]{20,256})$/.exec(authorization ?? '')
       if (!match) return undefined
       const token = await provider.AccessToken.find(match[1])
-      if (!token || token.aud !== resource.href || !clientIds.has(token.clientId) ||
+      if (!token || token.aud !== resource.href || !clientRedirects.has(token.clientId) ||
           !token.scopes.has(scope) || !token.grantId) return undefined
       const oauthGrant = await provider.Grant.find(token.grantId)
       if (oauthGrant?.clientId !== token.clientId) return undefined
       const grant = await workspaceGrants.find(token.grantId)
-      if (!grant || (grant.clientId && grant.clientId !== token.clientId)) return undefined
+      if (!matchesRegistration(grant, token.clientId)) return undefined
       return { ...grant, clientId: token.clientId, expiresAt: Math.min(grant.expiresAt, token.exp * 1000) }
     },
     async revoke(id) {
@@ -185,7 +199,9 @@ export function createIssuer(resource, registration, adapter) {
       grant.addResourceScope(resource.href, scope)
       const grantId = await grant.save()
       await workspaceGrants.upsert(grantId, {
-        ...entry.binding, grantId, clientId: details.params.client_id, expiresAt: Date.now() + tokenLifetime * 1000,
+        ...entry.binding, grantId, clientId: details.params.client_id,
+        redirectDigest: fingerprintRedirect(details.params.redirect_uri),
+        expiresAt: Date.now() + tokenLifetime * 1000,
       }, tokenLifetime)
       return provider.interactionFinished(request, response, {
         login: { accountId: owner, remember: false },

@@ -321,6 +321,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S05/S08/S16/T05/T08. The shared state opener checks SQLite journal, WAL, and shared-memory paths before opening and after opening. Existing entries must be owner-only, regular, single-link files. It checks that the main database device and inode agree before and after SQLite opens it. Existing database files are inspected without opening an extra file descriptor that could interfere with SQLite's locks.
 - The synthetic store test first accepted an untrusted sidecar. The test now verifies rejection and preservation of symlinks at each reserved sidecar path and of a group-readable sidecar. It verifies that the unrelated target retains its bytes and that the store opens when the fixture is repaired. `npm test` passed 33/33 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Identity checks cover the observed startup snapshots. A same-user swap and restoration entirely within the SQLite open call remains outside that guarantee.
 
+### Bind new grants to the approved OAuth redirect
+
+- Partial S03/S05/S06/S20/T04–T06. New workspace grants store the SHA-256 digest of the exact callback approved by the owner. MCP access and token issuance check the digest against current registrations for the same client. Adding a callback preserves grants for callbacks still registered. Removing a callback blocks grants for that callback while it is absent. Older grants lack the redirect digest and retain the previous client-ID check. Owner revocation remains the permanent way to remove a grant.
+- The loopback fixture first admitted an existing bearer after the owner removed the original redirect. It now verifies continuity when a second callback is added, token and MCP rejection after the approved callback is removed, and access after fresh consent for the replacement callback. `npm test` passed 33/33 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Hosted callback changes remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

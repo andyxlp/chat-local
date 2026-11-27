@@ -15,7 +15,9 @@ function validateWorkspaceGrant(grant, id, familyId) {
       !/^[a-f0-9]{64}$/.test(grant.workspaceId) || !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt <= 0 ||
       !Array.isArray(capabilities) || capabilities[0] !== 'read' ||
       (capabilities.length !== 1 && (capabilities.length !== 2 || capabilities[1] !== 'write')) ||
-      (grant.clientId !== undefined && (typeof grant.clientId !== 'string' || !grant.clientId))) {
+      (grant.clientId !== undefined && (typeof grant.clientId !== 'string' || !grant.clientId)) ||
+      (grant.redirectDigest !== undefined && (typeof grant.redirectDigest !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(grant.redirectDigest)))) {
     throw new Error('Workspace grant binding is invalid')
   }
 }

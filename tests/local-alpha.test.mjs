@@ -994,4 +994,38 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const ceilingError = await rejectedAtCeiling.json()
   assert.equal(ceilingError.error, 'invalid_grant')
   assert.equal('access_token' in ceilingError || 'refresh_token' in ceilingError, false)
+
+  const registeredExchange = await token('authorization_code', {
+    code: await issueFixtureCode(), code_verifier: verifier, redirect_uri: redirect,
+  })
+  assert.equal(registeredExchange.status, 200)
+  const originalCredentials = await registeredExchange.json()
+  const originalAuthorization = 'Bearer ' + originalCredentials.access_token
+  const replacementRedirect = 'https://example.invalid/new-callback'
+  const restartWithRedirects = async redirect_uris => {
+    await service.close()
+    service = await startLocalAlpha(state, {
+      ...config, port,
+      client: [{ ...config.client[0], redirect_uris }, config.client[1]],
+    })
+    cookies.clear()
+    assert.equal((await post('/mode', { mode: 'review' })).status, 204)
+  }
+  await restartWithRedirects([redirect, replacementRedirect])
+  assert.equal((await call('read_file', { path: 'sample.txt' }, originalAuthorization)).content[0].text,
+    'local fixture')
+  await restartWithRedirects([replacementRedirect])
+  assert.equal((await fetch(service.mcpUrl, { headers: { authorization: originalAuthorization } })).status, 401)
+  const rejectedRemovedRedirect = await token('refresh_token', { refresh_token: originalCredentials.refresh_token })
+  assert.equal(rejectedRemovedRedirect.status, 400)
+  const removedRedirectError = await rejectedRemovedRedirect.json()
+  assert.equal(removedRedirectError.error, 'invalid_grant')
+  assert.equal('access_token' in removedRedirectError || 'refresh_token' in removedRedirectError, false)
+  params.set('redirect_uri', replacementRedirect)
+  const newExchange = await token('authorization_code', {
+    code: await issueFixtureCode(), code_verifier: verifier, redirect_uri: replacementRedirect,
+  })
+  assert.equal(newExchange.status, 200)
+  const newAuthorization = 'Bearer ' + (await newExchange.json()).access_token
+  assert.equal((await call('read_file', { path: 'sample.txt' }, newAuthorization)).content[0].text, 'local fixture')
 })
