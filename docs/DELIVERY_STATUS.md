@@ -136,6 +136,12 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - The approval path starts the actual daemon on loopback with a disposable workspace, waits for terminal approval, exchanges an S256 OAuth code, calls MCP read and write, verifies the created bytes, revokes the grant, and verifies HTTP 401 for the old token. Denial returns OAuth `access_denied` without issuing a grant. Both paths stop the daemon and clean up the fixture. The demo emulates the browser client and does not follow its synthetic callback off-device.
 - This is a runnable owner smoke test for the local alpha. ChatGPT, tunnel, native packaging, and release acceptance remain unverified.
 
+### Pending pairing visibility
+
+- `npm test` passed 16/16 and `git diff --check` passed.
+- Partial P06/S04/T03/T07: the owner-side `pairings` command lists the pending request ID, local registration, redirect origin, scope and expiry. Only the authenticated Unix socket exposes this list. Pairing codes and full redirect URIs are excluded. The browser displays the locally registered client ID alongside the redirect origin.
+- The integration fixture verifies that denied and expired requests disappear from the list, missing control credentials are rejected, the MCP listener does not expose the list, and an expired pairing cannot be approved or completed.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

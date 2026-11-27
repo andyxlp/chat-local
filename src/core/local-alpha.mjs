@@ -141,6 +141,9 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         return json(response, 503, { error: 'ACTIVITY_UNAVAILABLE' })
       }
     }
+    if (request.url === '/pairings' && request.method === 'GET') {
+      return json(response, 200, issuer?.pendingPairings() ?? [])
+    }
     if (request.url === '/grants' && request.method === 'GET') {
       try {
         return json(response, 200, store?.listGrants() ?? [])

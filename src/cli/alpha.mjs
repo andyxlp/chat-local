@@ -42,7 +42,7 @@ try {
   process.exit(1)
 }
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
-const commands = 'Commands: status, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace ABSOLUTE_PATH, approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
+const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace ABSOLUTE_PATH, approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
 
 async function control(path, payload) {
   const result = await requestControl(join(state, 'control.sock'), service.controlAuthorization, path, payload)
@@ -56,7 +56,7 @@ try {
     const [command, first, second] = line.trim().split(/\s+/)
     if (command === 'quit') break
     try {
-      if (['status', 'grants', 'activity'].includes(command)) console.log(await control('/' + command))
+      if (['status', 'pairings', 'grants', 'activity'].includes(command)) console.log(await control('/' + command))
       else if (command === 'diagnostics') {
         const preview = JSON.parse(await control('/diagnostics'))
         console.log(JSON.stringify(preview, null, 2))

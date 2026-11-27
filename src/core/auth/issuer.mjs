@@ -73,6 +73,11 @@ export function createIssuer(resource, client, adapter) {
 
   return {
     handle,
+    pendingPairings() {
+      const now = Date.now()
+      return [...pending.values()].filter(entry => entry.status === 'pending' && entry.expiry > now)
+        .map(entry => ({ ...entry.context, expiresAt: entry.expiry }))
+    },
     clearPending() {
       for (const entry of pending.values()) {
         if (entry.status === 'pending' || entry.status === 'approved') entry.status = 'canceled'
@@ -117,11 +122,15 @@ export function createIssuer(resource, client, adapter) {
         if (!entry && pending.size >= 32) return json(response, 429, { error: 'PAIRING_LIMIT' })
         const pairing = entry ?? {
           status: 'pending',
+          context: {
+            id, clientId: details.params.client_id, registration: 'local',
+            redirectOrigin: new URL(details.params.redirect_uri).origin, scope,
+          },
           code: randomBytes(12).toString('hex'),
           expiry: Math.min(details.exp * 1000, Date.now() + pairingLifetime * 1000),
         }
         pending.set(id, pairing)
-        const redirect = new URL(details.params.redirect_uri).origin
+        const redirect = pairing.context.redirectOrigin
         if (request.headers.accept?.includes('text/html')) {
           const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
           const description = pairing.status === 'pending'
@@ -135,12 +144,13 @@ export function createIssuer(resource, client, adapter) {
             'X-Content-Type-Options': 'nosniff',
           }).end(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Pair ChatLocal</title>
 <h1>Pair ChatLocal</h1><p>Confirm you started this request for ${escape(redirect)}.</p>
+<p>Local client registration <code>${escape(pairing.context.clientId)}</code>.</p>
 ${description}
 <form method="post"><button>Continue</button></form></html>`)
           return
         }
         if (pairing.status !== 'pending') return json(response, 200, { id, status: pairing.status })
-        return json(response, 200, { id, code: pairing.code, clientId: details.params.client_id, redirect })
+        return json(response, 200, { id, code: pairing.code, clientId: pairing.context.clientId, redirect })
       }
       if (request.method !== 'POST' || request.headers.origin !== resource.origin) {
         return json(response, 403, { error: 'ORIGIN_DENIED' })
