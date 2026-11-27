@@ -169,13 +169,14 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 
 - `npm test` passed 18/18 and `git diff --check` passed. `npm run benchmark:daemon` now measures five fresh daemon processes and a default ten-minute idle interval. It uses a synthetic workspace and OAuth registration with the daemon in Off mode. No client SDK, app UI, tunnel, or job runs inside the measured process.
 - A short five-second harness check on Apple M1 with Node 26.13.1 measured median process readiness of 173 ms and two RSS samples of 86,671,360 and 109,461,504 bytes. These samples are smoke evidence only.
-- The ten-minute baseline (`0f010fc`, `npm run --silent benchmark:daemon`) exited 0 on Apple M1, macOS 26.5.2, Node 26.13.1. Five fresh starts reached a 203 ms median and 492 ms max. Across 121 samples over 600.006 seconds after the ten-second warmup, Off-mode process RSS was 12,599,296 bytes median and 17,825,792 bytes p95. Mean CPU was 0.078% of one core. The host also ran local development commands during this interval. T27/A18 remain open for the deferred-load comparison and the other required workloads and components.
+- The ten-minute baseline (`0f010fc`, `npm run --silent benchmark:daemon`) exited 0 on Apple M1, macOS 26.5.2, Node 26.13.1. Five fresh starts reached a 203 ms median and 492 ms max. Across 121 samples over 600.006 seconds after the ten-second warmup, Off-mode process RSS was 12,599,296 bytes median and 17,825,792 bytes p95. Mean CPU was 0.078% of one core. The host also ran local development commands during this interval.
 
 ### Deferred MCP startup
 
 - Phase 1 / partial T27 and A18. Compared with `0f010fc`, the loopback daemon loads the MCP SDK on the first authorized workspace request. OAuth and local controls are ready at startup. The request is tracked before loading the SDK so a pause, workspace change, revocation, token expiry, or disconnect can cancel it.
 - `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1), including the OAuth-to-MCP demo and grant cancellation fixtures. `git diff --check` passed.
-- `npm run --silent benchmark:daemon -- 5 1`, run alongside tests, reported two Off-mode RSS samples of 65,175,552 and 86,441,984 bytes, mean CPU 0.097% of one core, and median readiness 315 ms. The short runs do not establish the memory target or a startup improvement. The ten-minute deferred-load run is pending. Active-mode memory, native dashboard, tunnel, and package measurements remain open.
+- `npm run --silent benchmark:daemon -- 5 1`, run alongside tests, reported two Off-mode RSS samples of 65,175,552 and 86,441,984 bytes, mean CPU 0.097% of one core, and median readiness 315 ms. These samples are smoke evidence only.
+- The ten-minute deferred-load run (`e0a5a85`, `npm run --silent benchmark:daemon`) exited 0 on the same Mac. Five fresh starts reached a 132 ms median and 221 ms max. Across 121 samples over 600.003 seconds after the ten-second warmup, Off-mode process RSS was 12,959,744 bytes median and 17,858,560 bytes p95. Mean CPU was 0.073% of one core. Relative to the baseline, this run observed shorter startup and similar steady-state RSS. The benchmark runs overlapped and the host ran other local development commands, so this comparison does not isolate the startup effect. Both runs were below the idle core RSS and CPU targets in Off mode. T27/A18 remain open for active-mode memory and workloads, native dashboard, tunnel, and packaging.
 
 ### Reject binary content in text tools
 
@@ -205,6 +206,7 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 
 - Partial F07/T17. Search stops when it has the requested page and one additional match to confirm continuation. If a directory scan hits the native entry limit, search returns the matches found before that limit and marks the result truncated. Within an unchanged workspace, offsets follow the same sorted traversal. Pages do not snapshot files across requests.
 - The loopback regression first returned `LIMIT_EXCEEDED` for a complete first page followed by a capped directory. It now verifies the first page and its continuation, then confirms that the second page keeps its match and reports truncation. `node --test tests/local-alpha.test.mjs` passed 2/2, `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1), and `git diff --check` passed.
+- At `6990a87`, `npm run alpha:demo` with synthetic approval exited 0 and verified OAuth, read, write, and revocation.
 
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
