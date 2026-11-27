@@ -291,6 +291,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S05/S06/S16/S20/T05. At startup, write, lookup, and owner listing, the OAuth store validates workspace grant IDs against the stored record and family keys. It also checks the workspace identifier, supported capability set, and numeric expiry. Valid older records without a client label remain usable and still resolve client identity through the OAuth grant.
 - The store regression first accepted a string expiry inside valid JSON. It now verifies that string expiry, unsupported capabilities, and a mismatched grant ID all fail closed on live lookup and on restart. The test verifies that startup rejection preserves the record and that a repaired legacy fixture opens again. `node --test tests/oauth-store.test.mjs` passed 4/4 and `npm test` passed 30/30 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Validation covers ChatLocal binding fields and does not authenticate the entire database against a same-user writer.
 
+### Apply protected-name checks to workspace selection
+
+- Partial S08/S09/T08/T09/T10. The owner-only workspace selector now checks each component of the canonical workspace path using the same normalized protected-name policy as file tools. The regression initially accepted a folder inside a synthetic credential directory. It now rejects that folder and one inside a full-width spelling of `Library`. The original workspace remains available after a denied selection. A separate disposable probe confirmed that this Mac resolves alternate casing of the same APFS directory to the same canonical path.
+- `node --test tests/local-alpha.test.mjs` passed 3/3 and `npm test` passed 30/30 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
