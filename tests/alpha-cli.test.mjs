@@ -127,3 +127,13 @@ test('daemon benchmark reports five fresh process starts and independent idle sa
   assert.ok(report.idle.rssP95Bytes > 0)
   assert.ok(report.idle.meanCpuPercent >= 0)
 })
+
+test('daemon benchmark verifies authorized MCP reads around Review-mode idle samples', { timeout: 10000 }, async () => {
+  const script = fileURLToPath(new URL('../scripts/benchmark-daemon.mjs', import.meta.url))
+  const { stdout } = await run(process.execPath, [script, '1', '0', 'review'])
+  const report = JSON.parse(stdout)
+  assert.match(report.configuration, /Review mode/)
+  assert.ok(report.firstReadMs > 0)
+  assert.ok(report.postIdleReadMs > 0)
+  assert.ok(report.idle.samples >= 2)
+})

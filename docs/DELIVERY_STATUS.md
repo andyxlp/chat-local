@@ -208,6 +208,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - The loopback regression first returned `LIMIT_EXCEEDED` for a complete first page followed by a capped directory. It now verifies the first page and its continuation, then confirms that the second page keeps its match and reports truncation. `node --test tests/local-alpha.test.mjs` passed 2/2, `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1), and `git diff --check` passed.
 - At `6990a87`, `npm run alpha:demo` with synthetic approval exited 0 and verified OAuth, read, write, and revocation.
 
+### Review-mode daemon benchmark
+
+- Partial T27/A18. `npm run benchmark:daemon -- 600 10 review` starts five fresh loopback daemons. For idle measurement, the benchmark selects Review through the private control socket on the fifth daemon, approves a synthetic OAuth request, and verifies an MCP read before and after the interval. The SDK client runs in the benchmark process and is excluded from sampled daemon RSS/CPU. The report includes connection time and both read latencies.
+- The focused test first reported Off when Review was requested. `node --test tests/alpha-cli.test.mjs` passed 7/7 after implementation, and `npm test` passed 19/19 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Ten-minute Review results and broader workloads remain open.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

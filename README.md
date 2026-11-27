@@ -18,7 +18,7 @@ The owner wants ChatGPT as the verified v1 client, with a standards-based path f
 
 ## Development checks
 
-Use the Node version in `.nvmrc`. Run `npm ci --ignore-scripts`, `npm test` and `npm run benchmark`. The harness binds an ephemeral IPv4 loopback port and reads a fixture created for each run. Run `npm run benchmark:daemon` for five standalone daemon starts and ten minutes of idle RSS/CPU samples. It measures the daemon in Off mode with synthetic configuration.
+Use the Node version in `.nvmrc`. Run `npm ci --ignore-scripts`, `npm test` and `npm run benchmark`. The harness binds an ephemeral IPv4 loopback port and reads a fixture created for each run. Run `npm run benchmark:daemon` for five standalone daemon starts and ten minutes of idle RSS/CPU samples in Off mode. After `npm run build:native`, run `npm run benchmark:daemon -- 600 10 review` to measure an idle daemon with a synthetic OAuth grant and verified MCP reads before and after the idle interval.
 
 ## Try the loopback demo
 

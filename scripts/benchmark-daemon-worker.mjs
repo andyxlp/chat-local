@@ -1,11 +1,12 @@
 import { performance } from 'node:perf_hooks'
 import { startLocalAlpha } from '../src/core/local-alpha.mjs'
 
-const [state, workspace] = process.argv.slice(2)
+const [state, workspace, mode] = process.argv.slice(2)
+const clientId = 'benchmark-fixture'
 const service = await startLocalAlpha(state, {
   workspace,
   client: {
-    client_id: 'benchmark-fixture',
+    client_id: clientId,
     redirect_uris: ['https://example.invalid/callback'],
     token_endpoint_auth_method: 'none',
   },
@@ -21,4 +22,7 @@ process.on('message', async command => {
   }
 })
 process.once('disconnect', () => { void service.close() })
-process.send({ ready: true })
+process.send({
+  ready: true,
+  ...(mode === 'review' && { clientId, mcpUrl: service.mcpUrl.href, controlAuthorization: service.controlAuthorization }),
+})
