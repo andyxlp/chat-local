@@ -31,6 +31,8 @@ function json(response, status, body) {
 }
 
 const maxControlBody = 2048
+const maxActiveMcpRequests = 16
+const maxActiveMcpRequestsPerClient = 4
 
 class ControlBodyTooLarge extends Error {}
 
@@ -57,14 +59,20 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   const state = { remoteEnabled: false, mode: 'review', workspaceId: workspace?.id ?? null }
   let pause = new AbortController()
   const activeByGrant = new Map()
+  const activeByClient = new Map()
+  let activeRequests = 0
   function cancelGrant(id) {
     for (const controller of activeByGrant.get(id) ?? []) controller.abort()
   }
-  function trackGrant({ grantId: id, expiresAt }, response) {
+  function trackGrant({ grantId: id, clientId, expiresAt }, response) {
+    const clientRequests = activeByClient.get(clientId) ?? 0
+    if (activeRequests >= maxActiveMcpRequests || clientRequests >= maxActiveMcpRequestsPerClient) return
     const controller = new AbortController()
     const active = activeByGrant.get(id) ?? new Set()
     active.add(controller)
     activeByGrant.set(id, active)
+    activeByClient.set(clientId, clientRequests + 1)
+    activeRequests++
     const signal = AbortSignal.any([pause.signal, controller.signal])
     const disconnect = () => response.destroy()
     const expires = setTimeout(() => controller.abort(), Math.max(0, expiresAt - Date.now()))
@@ -75,6 +83,10 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
       signal.removeEventListener('abort', disconnect)
       active.delete(controller)
       if (!active.size) activeByGrant.delete(id)
+      const remaining = activeByClient.get(clientId) - 1
+      if (remaining) activeByClient.set(clientId, remaining)
+      else activeByClient.delete(clientId)
+      activeRequests--
       controller.abort()
     })
     return signal
@@ -237,6 +249,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         return json(response, 403, { error: 'ORIGIN_DENIED' })
       }
       const grant = await issuer?.grantFor(request.headers.authorization)
+      if (response.destroyed) return
       if (!grant) {
         const discovery = issuer ? ` resource_metadata="${resource.origin}/.well-known/oauth-protected-resource/mcp"` : ''
         response.setHeader('WWW-Authenticate', 'Bearer' + discovery)
@@ -248,6 +261,11 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
       if (denial) return json(response, 403, { error: denial })
       const selected = workspace
       const signal = trackGrant(grant, response)
+      if (!signal) {
+        response.setHeader('Connection', 'close')
+        response.setHeader('Retry-After', '1')
+        return json(response, 429, { error: 'MCP_BUSY' })
+      }
       const { workspaceHandler } = await import('./files/mcp.mjs')
       if (signal.aborted) return
       return await workspaceHandler(selected, grant, state, signal, store.activity)(request, response)

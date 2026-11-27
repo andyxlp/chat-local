@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { connectHarness } from './support/mcp-harness.mjs'
 import { startLocalAlpha } from '../src/core/local-alpha.mjs'
+import { fixtureRedirect, pairSyntheticClient } from '../scripts/synthetic-oauth.mjs'
 
 function control(socketPath, path, options = {}) {
   return new Promise((resolve, reject) => {
@@ -41,6 +42,51 @@ async function startIncompleteUpload(url, bearer) {
   await new Promise(resolve => queued.write('{"jsonrpc":"2.0",', resolve))
   return { queued, canceled }
 }
+
+test('the daemon bounds total active MCP requests across approved clients', { timeout: 10000 }, async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-cap-')
+  const workspace = join(directory, 'workspace')
+  const state = join(directory, 'state')
+  await mkdir(workspace)
+  await mkdir(state, { mode: 0o700 })
+  const registrations = Array.from({ length: 5 }, (_, index) => ({
+    client_id: 'cap-fixture-' + index, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none',
+  }))
+  const service = await startLocalAlpha(state, { workspace, client: registrations })
+  t.after(async () => {
+    await service.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const post = (path, payload) => control(join(state, 'control.sock'), path, {
+    method: 'POST', headers: { authorization: service.controlAuthorization }, body: JSON.stringify(payload),
+  })
+  assert.equal((await post('/mode', { mode: 'review' })).status, 204)
+  const bearers = []
+  for (const registration of registrations) {
+    const authorization = await pairSyntheticClient({
+      mcpUrl: service.mcpUrl, clientId: registration.client_id,
+      decide: async ({ id, code }) => {
+        assert.equal((await post('/approve', { id, code })).status, 204)
+        return true
+      },
+    })
+    bearers.push({ authorization })
+  }
+  const pending = []
+  try {
+    for (const bearer of bearers.slice(0, 4)) {
+      for (let slot = 0; slot < 4; slot++) pending.push(await startIncompleteUpload(service.mcpUrl, bearer))
+    }
+    await delay(50)
+    const excess = await fetch(service.mcpUrl, { headers: bearers[4] })
+    assert.equal(excess.status, 429)
+    assert.equal((await excess.json()).error, 'MCP_BUSY')
+  } finally {
+    for (const { queued } of pending) queued.destroy()
+  }
+  await delay(50)
+  assert.equal((await fetch(service.mcpUrl, { headers: bearers[4] })).status, 405)
+})
 
 test('fresh local service keeps remote disabled and control private', async t => {
   const stateDirectory = await mkdtemp('/tmp/chatlocal-alpha-')
@@ -266,11 +312,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(throttled, true)
 
 
-  const call = async (name, args) => {
+  const call = async (name, args, authorization = 'Bearer ' + tokens.access_token) => {
     const result = await fetch(service.mcpUrl, {
       method: 'POST',
       headers: {
-        authorization: 'Bearer ' + tokens.access_token,
+        authorization,
         accept: 'application/json, text/event-stream', 'content-type': 'application/json',
         'mcp-protocol-version': '2025-11-25',
       },
@@ -636,6 +682,22 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const otherBearer = { authorization: 'Bearer ' + (await otherTokens.json()).access_token }
   const granted = await control(socket, '/grants', { headers: { authorization: service.controlAuthorization } })
   assert.deepEqual(JSON.parse(granted.body).map(grant => grant.clientId).sort(), ['fixture-client', 'second-client'])
+  const pending = await Promise.all(Array.from({ length: 4 }, () =>
+    startIncompleteUpload(service.mcpUrl, renewedBearer)))
+  try {
+    await delay(50)
+    const excess = await fetch(service.mcpUrl, { headers: renewedBearer })
+    assert.equal(excess.status, 429)
+    assert.equal(excess.headers.get('retry-after'), '1')
+    assert.equal((await excess.json()).error, 'MCP_BUSY')
+    assert.equal((await call('read_file', { path: 'sample.txt' }, otherBearer.authorization)).content[0].text,
+      'local fixture')
+  } finally {
+    for (const { queued } of pending) queued.destroy()
+  }
+  await delay(50)
+  assert.equal((await call('read_file', { path: 'sample.txt' }, renewedBearer.authorization)).content[0].text,
+    'local fixture')
   const { queued, canceled } = await startIncompleteUpload(service.mcpUrl, renewedBearer)
   try {
     // Give the loopback server time to admit the request while its body is incomplete.

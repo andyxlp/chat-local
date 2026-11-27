@@ -218,6 +218,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S08/S09/T08/T09. The macOS helper now reopens the state directory without following symlinks and checks its approved device and inode, owner, and mode `0700`. It checks the directory again before returning file data, metadata or listings, or before committing a create. The same-volume staging requirement applies to creates.
 - The loopback regression first read a synthetic workspace file after the state directory moved. It now verifies denial of reads, fingerprints, and listings while it is absent, rejection of a different `0700` directory at the old path, and denial after permissions widen. Restoring the original private directory restores the approved read. `npm test` passed 19/19 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Concurrent path and mount stress checks remain open.
 
+### Bound concurrent authenticated MCP requests
+
+- Partial S16/S20/T14. The daemon admits up to four active requests per registered OAuth client and sixteen total. Excess requests get HTTP 429 with `MCP_BUSY` and `Retry-After: 1`. Response completion or disconnect releases the slot. Unauthenticated callers do not consume these authenticated request slots, but still share the listener’s connection budget.
+- The per-client fixture first got HTTP 405 after filling four slots. It now gets 429 and verifies that a second client can read and the first can read after disconnecting. A five-client fixture verifies rejection at the global limit and admission when the slots clear. `node --test tests/local-alpha.test.mjs` passed 3/3, `npm test` passed 20/20 on Apple M1 (macOS 26.5.2, Node 26.13.1), and `git diff --check` passed. Sustained public-edge load testing remains open.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
