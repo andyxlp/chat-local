@@ -93,6 +93,16 @@ test('alpha refuses to start with corrupt OAuth state and preserves it for recov
   await mkdir(workspace)
   await mkdir(state, { mode: 0o700 })
   await writeFile(dbPath, 'synthetic corrupt state', { mode: 0o600 })
+  const clientPath = join(state, 'client.json')
+  await writeFile(clientPath, JSON.stringify({
+    client_id: 'fixture', redirect_uris: ['https://example.invalid/callback'], token_endpoint_auth_method: 'none',
+  }), { mode: 0o600 })
+  await assert.rejects(run(process.execPath, [entry, state, workspace, clientPath]), error => {
+    assert.equal(error.code, 1)
+    assert.equal(error.stdout, '')
+    assert.equal(error.stderr, 'ChatLocal startup failed. The OAuth state database could not be opened or verified. Preserve the state directory for recovery.\n')
+    return true
+  })
   await assert.rejects(startLocalAlpha(state, { workspace }))
   await assert.rejects(lstat(join(state, 'control.sock')), { code: 'ENOENT' })
   assert.equal(await readFile(dbPath, 'utf8'), 'synthetic corrupt state')

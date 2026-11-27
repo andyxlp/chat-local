@@ -5,13 +5,16 @@ import { openActivity } from '../audit/activity.mjs'
 const now = () => Math.floor(Date.now() / 1000)
 const digest = value => createHash('sha256').update(value).digest('hex')
 
+export class OAuthStateUnavailable extends Error {}
+
 export function openOAuthStore(path, onGrantRevoked = () => {}) {
-  const db = openPrivateDatabase(path, 2000)
+  let db
   try {
+    db = openPrivateDatabase(path, 2000)
     return initializeStore(db, onGrantRevoked)
   } catch (error) {
-    db.close()
-    throw error
+    db?.close()
+    throw new OAuthStateUnavailable('OAuth state database could not be opened or verified', { cause: error })
   }
 }
 

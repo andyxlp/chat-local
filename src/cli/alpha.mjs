@@ -3,6 +3,7 @@ import { constants } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { requestControl } from './control.mjs'
+import { OAuthStateUnavailable } from '../core/auth/store.mjs'
 import { startLocalAlpha } from '../core/local-alpha.mjs'
 
 const usage = 'Usage: npm run alpha -- STATE_DIR WORKSPACE CLIENT_JSON [PORT]'
@@ -36,6 +37,8 @@ try {
 } catch (error) {
   if (error.code === 'EADDRINUSE') {
     console.error('ChatLocal startup failed. The loopback port or control socket is in use.')
+  } else if (error instanceof OAuthStateUnavailable) {
+    console.error('ChatLocal startup failed. The OAuth state database could not be opened or verified. Preserve the state directory for recovery.')
   } else {
     console.error('ChatLocal startup failed. Check the local client registration and directories.')
   }

@@ -271,6 +271,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S04/S07/P06/T03/T07. If the browser submits Continue while approval is pending, the loopback endpoint returns HTTP 409 with a waiting page, the requested scope, and local approval instructions. A caller asking for JSON still gets `APPROVAL_REQUIRED`. Pairing pages set a no-store policy, suppress referrers, restrict form submission to the current origin, and disallow framing and base URLs.
 - The loopback HTTP fixture first received JSON for the early browser submission. It now verifies the waiting page, hidden pairing code after approval, escaped display of a client ID containing HTML metacharacters, and rejection of missing or cross-origin POSTs even after local approval. The same-origin flow still issues a code. `npm test` passed 29/29 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Native browser and hosted connector walkthroughs remain open.
 
+### Distinguish OAuth state startup errors
+
+- Partial S05/S17/T05/T15. The local CLI now distinguishes an OAuth store open or verification failure from an invalid registration. It tells the owner to preserve the state directory and omits the underlying exception, path, and database content. The corrupt-store fixture first reproduced the generic configuration message and now verifies the exact redacted output and exit status.
+- `npm test` passed 29/29 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). `npm run alpha:demo` with synthetic approval verified OAuth, file read, file create, and revocation at `cc80717`. `npm audit --ignore-scripts --audit-level=high` reported zero known vulnerabilities for the current lockfile.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
