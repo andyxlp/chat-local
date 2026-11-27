@@ -28,7 +28,7 @@ Run `npm run alpha -- STATE_DIR WORKSPACE STATE_DIR/client.json`. The default li
 
 Reads, listings, metadata, and search accept nested relative paths. Read hashes cover original bytes, including any BOM. Byte offsets refer to the raw file. Results omit the BOM from displayed text and reject ranges that split encoded characters. Edit mode creates new files at the workspace root using owner-private staging on the same volume. Batch writes preflight names and sizes, then report individual outcomes. Earlier successes can persist after later failures.
 
-For an edit preview, obtain `sha256` from `read_file` and call `edit_file` with `path`, `expected_sha256`, `old_text`, `new_text`, and `preview: true`. A stale hash returns `VERSION_CONFLICT`. In-place commits return `REPLACEMENT_UNAVAILABLE` when the hash matches. Save preview text under a new root filename using `write_file` to preserve the original. New files use UTF-8.
+For an edit preview, obtain `sha256` from `read_file` and call `edit_file` with `path`, `expected_sha256`, `old_text`, `new_text`, and `preview: true`. A stale hash returns `VERSION_CONFLICT`. In-place commits return `REPLACEMENT_UNAVAILABLE` when the hash matches. Save preview text under a new root filename using `write_file` to preserve the original. New files default to UTF-8. Pass the preview's `encoding` and `bom` to `write_file` to save the exact preview bytes. UTF-16 writes require a BOM.
 
 The alpha binds only to loopback. Keep it there until the security gates pass.
 

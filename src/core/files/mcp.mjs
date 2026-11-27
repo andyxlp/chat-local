@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotocol/server'
-import { decodeWorkspaceText } from './text-file.mjs'
+import { decodeWorkspaceText, encodeWorkspaceText, TextEncodingError } from './text-file.mjs'
 import { WorkspaceConflict, WorkspaceLimit } from './workspace.mjs'
 import { workspaceDenial } from '../policy/workspace.mjs'
 
@@ -13,7 +13,11 @@ const byteLimit = 256 * 1024
 const maxRequestBodySize = 2 * 1024 * 1024
 const text = { type: 'string', maxLength: byteLimit }
 const expected_sha256 = { type: 'string', pattern: '^[a-fA-F0-9]{64}$' }
-const writeFields = { path, content: text, expected_sha256 }
+const writeFields = {
+  path, content: text, expected_sha256,
+  encoding: { enum: ['utf-8', 'utf-16le', 'utf-16be'] },
+  bom: { type: 'boolean' },
+}
 const requiredWriteFields = ['path', 'content']
 const array = items => ({ type: 'array', items, minItems: 1, maxItems: 25 })
 const integer = { type: 'integer', minimum: 0, maximum: byteLimit }
@@ -89,15 +93,16 @@ async function search(workspace, args, signal) {
   return { ...page(matches, args), truncated }
 }
 
-async function write(workspace, args, signal) {
+async function write(workspace, args, signal, prepared) {
   if (args.expected_sha256 !== undefined) {
     const content = await workspace.read(args.path, signal)
     if (hash(content) !== args.expected_sha256.toLowerCase()) return failure('VERSION_CONFLICT')
     return failure('REPLACEMENT_UNAVAILABLE')
   }
-  await workspace.create(args.path, args.content, signal)
-  return { content: [{ type: 'text', text: 'Created file' }],
-    structuredContent: { sha256: hash(args.content), size: Buffer.byteLength(args.content) } }
+  const { bytes, metadata } = prepared ?? encodeWorkspaceText(args.content, args)
+  if (bytes.length > byteLimit) return failure('LIMIT_EXCEEDED')
+  await workspace.create(args.path, bytes, signal)
+  return { content: [{ type: 'text', text: 'Created file' }], structuredContent: metadata }
 }
 
 export function workspaceHandler(workspace, grant, state, accessSignal, activity) {
@@ -129,6 +134,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
         return outcome
       } catch (error) {
         activity.record(name, 'failed')
+        if (error instanceof TextEncodingError) return failure('INVALID_TEXT_ENCODING')
         if (error instanceof WorkspaceConflict) return failure('VERSION_CONFLICT')
         if (error instanceof RangeError) return failure('INVALID_RANGE')
         if (error instanceof WorkspaceLimit) return failure('LIMIT_EXCEEDED')
@@ -183,7 +189,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => result(await search(workspace, args, signal)))
     register('write_file', {
-      description: 'Create a new UTF-8 file. Existing paths require a matching hash and supported replacement.',
+      description: 'Create a new UTF-8 or BOM-marked UTF-16 file. Existing paths require a matching hash and supported replacement.',
       inputSchema: schema(writeFields, requiredWriteFields),
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', (args, signal) => write(workspace, args, signal))
@@ -195,18 +201,25 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', async ({ files }, signal) => {
       const seen = new Set()
+      const prepared = []
       for (const file of files) {
         const key = file.path.toLowerCase()
-        if (seen.has(key) || !workspace.canCreate(file.path) || Buffer.byteLength(file.content) > byteLimit) {
-          return failure('INVALID_BATCH')
+        if (seen.has(key) || !workspace.canCreate(file.path)) return failure('INVALID_BATCH')
+        try {
+          const encoded = encodeWorkspaceText(file.content, file)
+          if (encoded.bytes.length > byteLimit) return failure('INVALID_BATCH')
+          prepared.push({ file, encoded })
+        } catch (error) {
+          if (error instanceof TextEncodingError) return failure('INVALID_BATCH')
+          throw error
         }
         seen.add(key)
       }
       const outcomes = []
-      for (const file of files) {
+      for (const { file, encoded } of prepared) {
         signal.throwIfAborted()
         try {
-          const response = await write(workspace, file, signal)
+          const response = await write(workspace, file, signal, encoded)
           outcomes.push(response.structuredContent)
         } catch (error) {
           outcomes.push({ code: error instanceof WorkspaceConflict ? 'VERSION_CONFLICT' : 'FILE_UNAVAILABLE' })

@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto'
 
-const signatures = [
-  [Buffer.from([0xef, 0xbb, 0xbf]), 'utf-8'],
-  [Buffer.from([0xff, 0xfe]), 'utf-16le'],
-  [Buffer.from([0xfe, 0xff]), 'utf-16be'],
-]
+const signatures = new Map([
+  ['utf-8', Buffer.from([0xef, 0xbb, 0xbf])],
+  ['utf-16le', Buffer.from([0xff, 0xfe])],
+  ['utf-16be', Buffer.from([0xfe, 0xff])],
+])
+const utf32Signatures = [Buffer.from([0xff, 0xfe, 0, 0]), Buffer.from([0, 0, 0xfe, 0xff])]
+
+export class TextEncodingError extends Error {}
 
 function startsWith(bytes, prefix) {
   return bytes.subarray(0, prefix.length).equals(prefix)
@@ -14,33 +17,45 @@ function fileMetadata(bytes, encoding, bom) {
   return { sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, encoding, bom }
 }
 
-export function decodeWorkspaceText(bytes) {
-  if (startsWith(bytes, Buffer.from([0xff, 0xfe, 0, 0])) || startsWith(bytes, Buffer.from([0, 0, 0xfe, 0xff]))) {
-    throw new Error('Unsupported text encoding')
+export function encodeWorkspaceText(value, { encoding = 'utf-8', bom = encoding !== 'utf-8' } = {}) {
+  if (!signatures.has(encoding) || !value.isWellFormed() || (encoding !== 'utf-8' && !bom)) {
+    throw new TextEncodingError('Invalid or unsupported text encoding')
   }
-  const [bom, encoding] = signatures.find(([prefix]) => startsWith(bytes, prefix)) ?? [Buffer.alloc(0), 'utf-8']
+  const content = Buffer.from(value, encoding === 'utf-8' ? 'utf8' : 'utf16le')
+  if (encoding === 'utf-16be') content.swap16()
+  const prefix = signatures.get(encoding)
+  const bytes = bom ? Buffer.concat([prefix, content]) : content
+  if (utf32Signatures.some(signature => startsWith(bytes, signature))) {
+    throw new TextEncodingError('Unsupported text encoding')
+  }
+  return { bytes, metadata: fileMetadata(bytes, encoding, startsWith(bytes, prefix)) }
+}
+
+export function decodeWorkspaceText(bytes) {
+  if (utf32Signatures.some(signature => startsWith(bytes, signature))) {
+    throw new TextEncodingError('Unsupported text encoding')
+  }
+  const detected = [...signatures].find(([, prefix]) => startsWith(bytes, prefix))
+  const encoding = detected?.[0] ?? 'utf-8'
+  const bom = detected?.[1].length ?? 0
   const decoder = new TextDecoder(encoding, { fatal: true, ignoreBOM: true })
-  const content = decoder.decode(bytes.subarray(bom.length))
+  const content = decoder.decode(bytes.subarray(bom))
   return {
     content,
-    metadata: fileMetadata(bytes, encoding, bom.length !== 0),
+    metadata: fileMetadata(bytes, encoding, bom !== 0),
     byteRange(offset, limit) {
       const end = Math.min(bytes.length, offset + limit)
       if (offset >= bytes.length) return ''
-      if ((offset > 0 && offset < bom.length) || end < bom.length ||
+      if ((offset > 0 && offset < bom) || end < bom ||
           (encoding !== 'utf-8' && (offset % 2 || end % 2))) throw new RangeError('Invalid text range')
       try {
-        return decoder.decode(bytes.subarray(Math.max(bom.length, offset), end))
+        return decoder.decode(bytes.subarray(Math.max(bom, offset), end))
       } catch {
         throw new RangeError('Invalid text range')
       }
     },
     metadataForEdit(value) {
-      if (!value.isWellFormed()) throw new Error('Invalid text')
-      const encoded = Buffer.from(value, encoding === 'utf-8' ? 'utf8' : 'utf16le')
-      if (encoding === 'utf-16be') encoded.swap16()
-      const updated = Buffer.concat([bom, encoded])
-      return fileMetadata(updated, encoding, bom.length !== 0)
+      return encodeWorkspaceText(value, { encoding, bom: bom !== 0 }).metadata
     },
   }
 }

@@ -243,6 +243,24 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     size: previewBytes.length, encoding: 'utf-16be', bom: true,
   })
   assert.deepEqual(await readFile(join(workspace, 'notes', 'big-endian.txt')), utf16be)
+  const copy = await call('write_file', {
+    path: 'wide-copy.txt', content: wideEdit.content[0].text,
+    encoding: wideEdit.structuredContent.encoding, bom: wideEdit.structuredContent.bom,
+  })
+  assert.deepEqual(copy.structuredContent, wideEdit.structuredContent)
+  assert.deepEqual(await readFile(join(workspace, 'wide-copy.txt')), previewBytes)
+  assert.equal((await call('write_file', {
+    path: 'wide-copy.txt', content: 'another edit', encoding: 'utf-16be',
+  })).structuredContent.code, 'VERSION_CONFLICT')
+  assert.deepEqual(await readFile(join(workspace, 'wide-copy.txt')), previewBytes)
+  assert.equal((await call('write_file', {
+    path: 'unmarked.txt', content: 'ambiguous', encoding: 'utf-16le', bom: false,
+  })).structuredContent.code, 'INVALID_TEXT_ENCODING')
+  const tooWide = { path: 'too-wide.txt', content: 'x'.repeat(128 * 1024), encoding: 'utf-16le' }
+  assert.equal((await call('write_files', { files: [
+    { path: 'wide-preflight.txt', content: 'never written' }, tooWide,
+  ] })).structuredContent.code, 'INVALID_BATCH')
+  await assert.rejects(readFile(join(workspace, 'wide-preflight.txt')), { code: 'ENOENT' })
   const wideSearch = await call('search_files', { path: 'notes', query: 'Bravo' })
   assert.deepEqual(wideSearch.structuredContent.entries.map(entry => entry.path),
     ['notes/big-endian.txt', 'notes/wide.txt'])

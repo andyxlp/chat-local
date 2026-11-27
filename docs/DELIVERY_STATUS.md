@@ -101,6 +101,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - `npm test` passed 12/12 on the Phase 1 environment above. `git diff --check` passed.
 - Partial F01/F02/F05/F07/T17: reads and search support UTF-8 and BOM-marked UTF-16LE/BE. Source hashes and sizes use original bytes. Raw byte ranges reject split encodings. The MCP fixture verifies UTF-16 ranges, both byte orders in a batch, recursive search, and a preview whose encoded hash preserves BOM, byte order, and unchanged CRLF line endings. The original file remained byte-for-byte unchanged. New-file writes still default to UTF-8. In-place commit remains unavailable.
 
+### Encoding-preserving copies
+
+- `npm test` passed 12/12 and `git diff --check` passed.
+- Partial F03–F05/T17: `write_file` and `write_files` accept UTF-8 and BOM-marked UTF-16. UTF-8 without a BOM remains the default. An authenticated MCP test writes a copy of an edit preview in UTF-16BE and verifies the exact bytes and hash. Attempts to replace the new copy conflict. UTF-16 without a BOM is rejected, and batch preflight rejects encoded output over 256 KiB before writing any file in the batch. In-place edits remain unavailable.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
