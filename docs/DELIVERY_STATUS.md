@@ -242,6 +242,10 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 
 - Partial S03/S05/T04/T05. A synthetic loopback fixture advances the clock across the configured lifetimes. An unused code is rejected at 60 seconds and an exchanged code is rejected on replay. An unused refresh token is rejected at 30 days. Another grant rotates successfully at days 28, 56 and 84 and then rejects refresh at day 90. All four negative exchanges return `invalid_grant` without issuing an access token. `npm test` passed 21/21 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Hosted client recovery after expiry remains unverified.
 
+### Verify cancellation during native workspace search
+
+- Partial S06/S20/T06/T10. The authenticated loopback fixture starts a search across 128 synthetic files and waits until Node reports an active child-process resource. Separate cases then pause the workspace and explicitly revoke another client's grant. Both close the response before search returns a result, clear the child-process resource, and record a failed search in owner-only activity. A fresh request with the revoked token returns 401. `npm test` passed 21/21 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. This evidence covers read-side search. An atomic create already committed before cancellation may persist, and job and long-lived stream cancellation remain open.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
@@ -249,12 +253,12 @@ Status is open. The following entry points cover synthetic local behavior. Indep
 | Controls | Evidence entry point | Remaining evidence |
 |---|---|---|
 | S02–S05, S07, S13 / T02–T05, T07 | [Loopback authorization and private control tests](../tests/local-alpha.test.mjs) verify unauthenticated denial, exact pairing approval, redirect/resource/PKCE binding, consent expiry, refresh and client isolation. [State tests](../tests/oauth-store.test.mjs) verify replay-family deletion across restart. [CLI lifecycle tests](../tests/alpha-cli.test.mjs) verify fail-closed startup for corrupt OAuth state. | Actual client and proxy behavior, operator recovery, broader expiry cases. |
-| S06, S20 / T06, T10 | [Authorization tests](../tests/local-alpha.test.mjs) verify expiry, refresh replay, and a workspace change canceling incomplete uploads. [Policy tests](../tests/workspace-policy.test.mjs) verify grant and mode ceilings. | Cancellation during a native file operation and any future long-lived stream or job. |
+| S06, S20 / T06, T10 | [Authorization tests](../tests/local-alpha.test.mjs) verify expiry, refresh replay and a workspace change canceling incomplete uploads. They also verify pause and revocation during native search. [Policy tests](../tests/workspace-policy.test.mjs) verify grant and mode ceilings. | Cancellation at native write boundaries and during any future long-lived stream or job. |
 | S08–S10 / T08–T10, T17 | [Loopback file assertions](../tests/local-alpha.test.mjs) verify bounded reads and creates, protected paths, metadata, encodings, conflict responses and replacement-root denial. | Concurrent path and mount changes, open F03/F05 in-place replacement and nested create requirements. |
 | S12, S16, S17 / T14, T15, T18 | [Loopback tests](../tests/local-alpha.test.mjs) verify published instructions, request bounds, grant-specific behavior and redacted diagnostics. [CLI tests](../tests/alpha-cli.test.mjs) verify startup error redaction. | Egress capture and hosted client behavior, sustained load and edge limits. |
 | S01, S18, S19 / T01, T16 | [Pinned lockfile](../package-lock.json) and [CLI lifecycle tests](../tests/alpha-cli.test.mjs) cover local dependency selection and process recovery. | Tunnel ownership/TLS, production packaging, installer/update provenance and independent sign-off. |
 
-G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
+G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation at write boundaries and during long-lived streaming, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.

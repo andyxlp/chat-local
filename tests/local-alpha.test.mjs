@@ -584,6 +584,29 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const originalProject = (await call('get_current_project', {})).structuredContent
   assert.ok(originalProject.workspaceId)
   assert.equal(JSON.stringify(originalProject).includes(workspace), false)
+  const searchFolder = join(workspace, 'cancel-search')
+  await mkdir(searchFolder)
+  for (let index = 0; index < 128; index++) {
+    await writeFile(join(searchFolder, index + '.txt'), 'synthetic search fixture')
+  }
+  const cancelActiveSearch = async (authorization, cancel) => {
+    const nativeHelperActive = () => process.getActiveResourcesInfo().includes('ProcessWrap')
+    const interrupted = call('search_files', { path: 'cancel-search', query: 'missing value' }, authorization).then(
+      () => 'search completed', error => error.cause?.code ?? error.code,
+    )
+    const startDeadline = performance.now() + 1000
+    while (!nativeHelperActive() && performance.now() < startDeadline) await delay(1)
+    assert.equal(nativeHelperActive(), true)
+    assert.equal((await cancel()).status, 204)
+    assert.match(await interrupted, /^(UND_ERR_SOCKET|ECONNRESET)$/)
+    const stopDeadline = performance.now() + 1000
+    while (nativeHelperActive() && performance.now() < stopDeadline) await delay(1)
+    assert.equal(nativeHelperActive(), false)
+  }
+  await cancelActiveSearch(bearer.authorization, () => post('/mode', { mode: 'off' }))
+  assert.deepEqual(JSON.parse((await history()).body).events.filter(event => event.operation === 'search_files')
+    .map(({ outcome }) => outcome), ['failed'])
+  assert.equal((await post('/mode', { mode: 'review' })).status, 204)
   const nextWorkspace = join(directory, 'next workspace')
   await mkdir(nextWorkspace)
   await writeFile(join(nextWorkspace, 'sample.txt'), 'second workspace')
@@ -745,6 +768,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.ok(otherEvents.some(event => event.operation === 'read_file' && event.outcome === 'success' &&
     event.clientId === 'second-client'))
   assert.equal((await diagnostics()).body.includes('second-client'), false)
+  const otherGrant = JSON.parse(granted.body).find(grant => grant.clientId === 'second-client')
+  await cancelActiveSearch(otherBearer.authorization, () => post('/revoke', { grantId: otherGrant.grantId }))
+  assert.equal((await fetch(service.mcpUrl, { headers: otherBearer })).status, 401)
+  assert.ok(JSON.parse((await history()).body).events.some(event => event.operation === 'search_files' &&
+    event.outcome === 'failed' && event.clientId === 'second-client'))
 
   const issueFixtureCode = async () => {
     const start = await browser('/auth?' + params)
