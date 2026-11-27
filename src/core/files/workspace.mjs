@@ -47,7 +47,7 @@ export async function openWorkspace(path, stateDirectory) {
   const stagingIdentity = await stat(state, { bigint: true })
   const rootArgs = [root, String(identity.dev), String(identity.ino)]
   const args = [...rootArgs, state, String(stagingIdentity.dev), String(stagingIdentity.ino)]
-  const run = (action, name, content, signal) => {
+  const run = (action, name, content, signal, commitExpiresAt) => {
     const parts = name.split('/')
     const rootRequest = (action === 'list' && name === '') || (action === 'info' && name === '.')
     if (!rootRequest &&
@@ -56,26 +56,40 @@ export async function openWorkspace(path, stateDirectory) {
     }
     const input = Buffer.from(content)
     if (input.length > limit) throw new Error('File too large')
+    signal?.throwIfAborted()
+    const creating = action === 'create'
+    const command = [action, ...args, name]
+    if (creating) command.push(String(input.length))
     return new Promise((resolve, reject) => {
-      const child = spawn(helper, [action, ...args, name], {
-        signal, timeout: 3000, stdio: ['pipe', 'pipe', 'ignore'], env: {},
+      const child = spawn(helper, command, {
+        signal: creating ? undefined : signal, timeout: 3000, stdio: ['pipe', 'pipe', 'ignore'], env: {},
       })
+      const cancelCreate = () => {
+        if (!child.stdin.writableEnded) child.stdin.end()
+      }
+      if (creating) signal?.addEventListener('abort', cancelCreate, { once: true })
       const chunks = []
       let size = 0
       child.stdout.on('data', chunk => {
         size += chunk.length
-        if (size > limit) child.kill()
+        if (creating) {
+          if (size !== 1 || chunk[0] !== 0x52) child.kill()
+          else if (!signal?.aborted && Date.now() < commitExpiresAt) child.stdin.end('C')
+          else cancelCreate()
+        } else if (size > limit) child.kill()
         else chunks.push(chunk)
       })
       child.stdin.on('error', () => child.kill())
       child.on('error', reject)
       child.on('close', code => {
-        if (code === 2 && action === 'create') reject(new WorkspaceConflict('File already exists'))
+        if (creating) signal?.removeEventListener('abort', cancelCreate)
+        if (code === 2 && creating) reject(new WorkspaceConflict('File already exists'))
         else if (code === 3) reject(new WorkspaceLimit('Workspace operation limit reached'))
         else if (code !== 0 || size > limit) reject(new Error('File unavailable'))
         else resolve(Buffer.concat(chunks))
       })
-      child.stdin.end(input)
+      if (creating) child.stdin.write(input)
+      else child.stdin.end(input)
     })
   }
   return {
@@ -91,8 +105,8 @@ export async function openWorkspace(path, stateDirectory) {
       return entry
     },
     read: (name, signal) => run('read', name, '', signal),
-    async create(name, content, signal) {
-      await run('create', name, content, signal)
+    async create(name, content, signal, commitExpiresAt) {
+      await run('create', name, content, signal, commitExpiresAt)
     },
   }
 }

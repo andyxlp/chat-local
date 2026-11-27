@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,17 @@ static int write_all(int fd, const unsigned char *buffer, size_t size) {
         ssize_t count = write(fd, buffer, size);
         if (count < 0 && errno == EINTR) continue;
         if (count <= 0) return -1;
+        buffer += count;
+        size -= (size_t)count;
+    }
+    return 0;
+}
+
+static int read_exact(int fd, unsigned char *buffer, size_t size) {
+    while (size) {
+        ssize_t count = read(fd, buffer, size);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return 1;
         buffer += count;
         size -= (size_t)count;
     }
@@ -142,10 +154,11 @@ static int same_directory(int root, const char *path, dev_t device, int director
 }
 
 int main(int argc, char **argv) {
-    if (argc != 9) return 1;
+    if (argc != 9 && argc != 10) return 1;
     const char *action = argv[1], *root = argv[2], *name = argv[8];
     int list = !strcmp(action, "list");
     int create = !strcmp(action, "create");
+    if (argc != (create ? 10 : 9)) return 1;
     int info = !strcmp(action, "info");
     int root_info = info && !strcmp(name, ".");
     if (strlen(name) > 512 || (create && !safe_name(name))) return 1;
@@ -228,14 +241,20 @@ int main(int argc, char **argv) {
         return print_entry(name, &after, 1, sha256);
     }
     if (!create || staging_identity.st_dev != approved.st_dev) return 1;
-    ssize_t size = read_bounded(STDIN_FILENO, buffer);
-    if (size < 0) return 1;
+    char *end;
+    unsigned long size = strtoul(argv[9], &end, 10);
+    if (end == argv[9] || *end || size > LIMIT || read_exact(STDIN_FILENO, buffer, size)) return 1;
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return 1;
     char temp[64];
     snprintf(temp, sizeof(temp), ".chatlocal-%08x%08x%08x", arc4random(), arc4random(), arc4random());
     int fd = openat(stage, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return 1;
+    unsigned char commit;
     struct stat pinned, named;
-    int success = !write_all(fd, buffer, (size_t)size) && !fsync(fd) &&
+    // The daemon authorizes the rename only after staging and a fresh cancellation check.
+    int success = !write_all(fd, buffer, size) && !fsync(fd) &&
+        !write_all(STDOUT_FILENO, (const unsigned char *)"R", 1) &&
+        !read_exact(STDIN_FILENO, &commit, 1) && commit == 'C' &&
         !fstat(fd, &pinned) && !fstatat(stage, temp, &named, AT_SYMLINK_NOFOLLOW) &&
         pinned.st_ino == named.st_ino && pinned.st_dev == named.st_dev && named.st_nlink == 1 &&
         same_private_state(stage, staging, &staging_identity) && same_root(rootfd, root, &approved);

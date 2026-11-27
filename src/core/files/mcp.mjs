@@ -102,7 +102,7 @@ async function search(workspace, args, signal) {
   return { ...page(matches, args), truncated: truncated || matches.length === matchCap }
 }
 
-async function write(workspace, args, signal, prepared) {
+async function write(workspace, args, signal, expiresAt, prepared) {
   if (args.expected_sha256 !== undefined) {
     const content = await workspace.read(args.path, signal)
     if (hash(content) !== args.expected_sha256.toLowerCase()) return failure('VERSION_CONFLICT')
@@ -110,7 +110,7 @@ async function write(workspace, args, signal, prepared) {
   }
   const { bytes, metadata } = prepared ?? encodeWorkspaceText(args.content, args)
   if (bytes.length > byteLimit) return failure('LIMIT_EXCEEDED')
-  await workspace.create(args.path, bytes, signal)
+  await workspace.create(args.path, bytes, signal, expiresAt)
   return { content: [{ type: 'text', text: 'Created file' }], structuredContent: metadata }
 }
 
@@ -203,7 +203,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       description: 'Create a new UTF-8 or BOM-marked UTF-16 file. Existing paths require a matching hash and supported replacement.',
       inputSchema: schema(writeFields, requiredWriteFields),
       annotations: { readOnlyHint: false, destructiveHint: true },
-    }, 'write', (args, signal) => write(workspace, args, signal))
+    }, 'write', (args, signal) => write(workspace, args, signal, grant.expiresAt))
     register('write_files', {
       description: 'Create multiple files after preflight. Returns per-file outcomes and can partially succeed.',
       inputSchema: schema({ files: array({
@@ -230,7 +230,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       for (const { file, encoded } of prepared) {
         signal.throwIfAborted()
         try {
-          const response = await write(workspace, file, signal, encoded)
+          const response = await write(workspace, file, signal, grant.expiresAt, encoded)
           outcomes.push(response.structuredContent)
         } catch (error) {
           outcomes.push({ code: error instanceof WorkspaceConflict ? 'VERSION_CONFLICT' : 'FILE_UNAVAILABLE' })
