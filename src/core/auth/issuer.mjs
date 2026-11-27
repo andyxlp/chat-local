@@ -89,6 +89,8 @@ export function createIssuer(resource, registration, adapter) {
     },
     findAccount: (_ctx, id) => id === owner ? { accountId: owner, claims: () => ({ sub: owner }) } : undefined,
   })
+  // Koa's default error listener prints exceptions for client disconnects.
+  provider.silent = true
   const workspaceGrants = new adapter('WorkspaceGrant')
   const tokenLifetime = 90 * 86400
   const pending = new Map()

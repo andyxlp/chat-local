@@ -31,6 +31,8 @@ function json(response, status, body) {
 }
 
 const maxControlBody = 2048
+const maxOAuthFormBody = 56 * 1024 // Matches the pinned provider's streaming form limit.
+const maxActiveTokenRequests = 8
 const maxActiveMcpRequests = 16
 const maxActiveMcpRequestsPerClient = 4
 
@@ -109,6 +111,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   let resource
   let authorizationWindowEnds = 0
   let authorizationStarts = 0
+  let activeTokenRequests = 0
   const control = createServer(limits, async (request, response) => {
     if (request.headers.host !== 'localhost' || request.headers.origin !== undefined ||
         request.headers['sec-fetch-site'] !== undefined) {
@@ -220,6 +223,20 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     const path = request.url.split('?')[0]
     let failure = 'AUTH_UNAVAILABLE'
     try {
+      if (issuer && path === '/token' && request.method === 'POST') {
+        if (Number(request.headers['content-length']) > maxOAuthFormBody) {
+          response.setHeader('Connection', 'close')
+          return json(response, 413, { error: 'invalid_request' })
+        }
+        if (activeTokenRequests >= maxActiveTokenRequests) {
+          response.setHeader('Connection', 'close')
+          response.setHeader('Retry-After', '1')
+          return json(response, 429, { error: 'temporarily_unavailable' })
+        }
+        activeTokenRequests++
+        response.once('close', () => { activeTokenRequests-- })
+        return await issuer.handle(request, response)
+      }
       if (issuer && path === '/auth') {
         const now = performance.now()
         if (now >= authorizationWindowEnds) {

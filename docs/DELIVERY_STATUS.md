@@ -306,6 +306,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S05/S17/T05/T15. The pinned provider includes the opaque identifier as `jti` inside authorization-code, access-token, and refresh-token payloads. ChatLocal now omits that field when writing those records and supplies it to the provider from the presented value only after its hash matches a stored record. Startup removes the duplicate field from older records with SQLite secure deletion enabled. Other provider models keep their existing fields.
 - The pre-fix loopback fixture found an unredeemed code in the main database file. It now checks that the code and issued access and refresh tokens are absent from that file, with successful authorization, restart, refresh, replay rejection and revocation. A separate migration fixture verified that older plaintext identifiers disappeared from the main database while all three credential types remained usable through their hashed lookup keys. `npm test` passed 31/31 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Historical backups, snapshots, and unmanaged copies are outside this migration.
 
+### Bound OAuth token form admission
+
+- Partial S16/S17/T05/T14. The loopback listener closes a token POST with a declared body above 56 KiB and returns HTTP 413. The pinned provider retains its own measured-body limit for chunked forms. The listener reserves at most eight active token POSTs. Excess exchanges return HTTP 429 with `Retry-After: 1`. Completion or disconnect releases a slot. The provider's default raw exception logging is disabled.
+- The synthetic fixture verifies both oversized body paths, 429 at eight pending requests, a successful authorized workspace read while those requests occupy their slots, and normal provider handling after they disconnect. The suite still verifies refresh and rejection of replay. `npm test` passed 31/31 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The listener still shares a connection budget. Public-edge rate limiting and hosted client retry behavior remain open.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

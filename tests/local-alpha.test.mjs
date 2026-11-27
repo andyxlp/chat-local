@@ -22,14 +22,14 @@ function control(socketPath, path, options = {}) {
   })
 }
 
-async function startIncompleteUpload(url, bearer) {
+async function startIncompleteUpload(url, headers, partial = '{"jsonrpc":"2.0",') {
   const queued = request(url, {
     method: 'POST',
     headers: {
-      ...bearer,
       accept: 'application/json, text/event-stream',
       'content-type': 'application/json',
       'mcp-protocol-version': '2025-11-25',
+      ...headers,
     },
   })
   const canceled = new Promise(resolve => {
@@ -39,7 +39,7 @@ async function startIncompleteUpload(url, bearer) {
       resolve(response.statusCode)
     })
   })
-  await new Promise(resolve => queued.write('{"jsonrpc":"2.0",', resolve))
+  await new Promise(resolve => queued.write(partial, resolve))
   return { queued, canceled }
 }
 
@@ -313,6 +313,30 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const tokens = await response.json()
   assert.ok(tokens.access_token)
   assert.ok(tokens.refresh_token)
+  const tokenUrl = new URL('/token', service.mcpUrl)
+  const oversizedToken = await fetch(tokenUrl, {
+    method: 'POST', body: new URLSearchParams({ data: 'x'.repeat(56 * 1024) }),
+  })
+  assert.equal(oversizedToken.status, 413)
+  assert.equal(oversizedToken.headers.get('connection'), 'close')
+  assert.deepEqual(await oversizedToken.json(), { error: 'invalid_request' })
+  const chunkedForm = new URLSearchParams({
+    grant_type: 'refresh_token', client_id: 'fixture-client', refresh_token: tokens.refresh_token,
+    resource: service.mcpUrl.href, filler: 'x'.repeat(56 * 1024),
+  })
+  const oversizedChunkedToken = await fetch(tokenUrl, {
+    method: 'POST', duplex: 'half', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.from(chunkedForm.toString()))
+        controller.close()
+      },
+    }),
+  })
+  assert.equal(oversizedChunkedToken.status, 400)
+  const chunkedError = await oversizedChunkedToken.json()
+  assert.equal(chunkedError.error, 'invalid_request')
+  assert.equal(JSON.stringify(chunkedError).includes(tokens.refresh_token), false)
   const storedOAuth = await readFile(oauthDatabase)
   for (const credential of [code, tokens.access_token, tokens.refresh_token]) {
     assert.equal(storedOAuth.includes(credential), false)
@@ -416,6 +440,23 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const unavailable = await call('get_file_info', { path: redactionMarker + '.txt' })
   assert.deepEqual(unavailable.structuredContent, { code: 'FILE_UNAVAILABLE' })
   assert.equal(JSON.stringify(unavailable).includes(redactionMarker), false)
+  const tokenUploads = await Promise.all(Array.from({ length: 8 }, () => startIncompleteUpload(tokenUrl, {
+    'content-type': 'application/x-www-form-urlencoded',
+  }, 'grant_type=refresh_token&')))
+  try {
+    await delay(50)
+    const busy = await fetch(tokenUrl, { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token' }) })
+    assert.equal(busy.status, 429)
+    assert.equal(busy.headers.get('retry-after'), '1')
+    assert.deepEqual(await busy.json(), { error: 'temporarily_unavailable' })
+    assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
+  } finally {
+    for (const { queued } of tokenUploads) queued.destroy()
+  }
+  await delay(50)
+  const tokenEndpoint = await fetch(tokenUrl, { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token' }) })
+  assert.equal(tokenEndpoint.status, 400)
+  await tokenEndpoint.body.cancel()
   assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
   assert.deepEqual((await call('list_directory', {})).structuredContent.entries.map(entry => entry.name), ['notes', 'sample.txt'])
   const nested = (await call('read_files', { paths: ['notes/nested.txt', 'linked-notes/nested.txt'] })).structuredContent
