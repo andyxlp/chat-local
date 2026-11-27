@@ -31,6 +31,32 @@ test('CLI startup failure reports invalid registration without echoing credentia
   })
 })
 
+test('CLI rejects an invalid UTF-8 client registration before binding its listeners', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-config-utf8-')
+  t.after(() => rm(directory, { force: true, recursive: true }))
+  const state = join(directory, 'state')
+  const workspace = join(directory, 'workspace')
+  const config = join(state, 'client.json')
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(workspace)
+  const registration = Buffer.from(JSON.stringify({
+    client_id: 'fixture', redirect_uris: ['https://example.invalid/callback'],
+    token_endpoint_auth_method: 'none', client_name: 'synthetic-~',
+  }))
+  registration[registration.indexOf('~')] = 0xff
+  await writeFile(config, registration, { mode: 0o600 })
+  const invocation = run(process.execPath, [entry, state, workspace, config], { timeout: 3000 })
+  invocation.child.stdin.end('quit\n')
+  await assert.rejects(invocation, error => {
+    assert.equal(error.code, 1)
+    assert.equal(error.stdout, '')
+    assert.equal(error.stderr, 'ChatLocal startup failed. Check the local client registration and directories.\n')
+    return true
+  })
+  await assert.rejects(lstat(join(state, 'oauth.sqlite')), { code: 'ENOENT' })
+  await assert.rejects(lstat(join(state, 'control.sock')), { code: 'ENOENT' })
+})
+
 test('alpha preserves its state and listening port after an interrupted process', { timeout: 10000 }, async t => {
   const directory = await mkdtemp('/tmp/chatlocal-restart-')
   const workspace = join(directory, 'workspace')

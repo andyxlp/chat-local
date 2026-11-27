@@ -7,6 +7,7 @@ import { OAuthStateUnavailable } from '../core/auth/store.mjs'
 import { startLocalAlpha } from '../core/local-alpha.mjs'
 
 const usage = 'Usage: npm run alpha -- STATE_DIR WORKSPACE CLIENT_JSON [PORT]'
+const maxRegistrationBytes = 8192
 const [state, workspace, clientPath, portArg = '47382', extra] = process.argv.slice(2)
 if (!state || !workspace || !clientPath || !/^\d{1,5}$/.test(portArg) ||
     Number(portArg) < 1024 || Number(portArg) > 65535 || extra) {
@@ -20,12 +21,24 @@ async function readClient() {
   }
   const file = await open(clientPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    const info = await file.stat()
-    if (!info.isFile() || info.uid !== process.getuid() || info.nlink !== 1 ||
-        (info.mode & 0o777) !== 0o600 || info.size > 8192) {
+    const info = await file.stat({ bigint: true })
+    if (!info.isFile() || info.uid !== BigInt(process.getuid()) || info.nlink !== 1n ||
+        (info.mode & 0o777n) !== 0o600n || info.size > maxRegistrationBytes) {
       throw new Error('Client registration must be an owner-only 0600 regular file')
     }
-    return JSON.parse(await file.readFile({ encoding: 'utf8' }))
+    const bytes = Buffer.alloc(maxRegistrationBytes + 1)
+    let length = 0
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length)
+      if (!bytesRead) break
+      length += bytesRead
+    }
+    const after = await file.stat({ bigint: true })
+    if (length > maxRegistrationBytes || BigInt(length) !== info.size ||
+        after.size !== info.size || after.ctimeNs !== info.ctimeNs || after.mtimeNs !== info.mtimeNs) {
+      throw new Error('Client registration changed during read or exceeds its size limit')
+    }
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, length)))
   } finally {
     await file.close()
   }

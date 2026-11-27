@@ -311,6 +311,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S16/S17/T05/T14. The loopback listener closes a token POST with a declared body above 56 KiB and returns HTTP 413. The pinned provider retains its own measured-body limit for chunked forms. The listener reserves at most eight active token POSTs. Excess exchanges return HTTP 429 with `Retry-After: 1`. Completion or disconnect releases a slot. The provider's default raw exception logging is disabled.
 - The synthetic fixture verifies both oversized body paths, 429 at eight pending requests, a successful authorized workspace read while those requests occupy their slots, and normal provider handling after they disconnect. The suite still verifies refresh and rejection of replay. `npm test` passed 31/31 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The listener still shares a connection budget. Public-edge rate limiting and hosted client retry behavior remain open.
 
+### Read client registration as bounded, strict UTF-8
+
+- Partial S03/S16/S17/T01/T04/T14. The CLI reads at most 8,193 bytes from its opened owner-private registration file to enforce the 8,192-byte limit on actual input. It rejects size or timestamp changes during the read and decodes the bytes as strict UTF-8 before parsing JSON. Error output remains redacted.
+- The regression first let an invalid byte through by substituting a Unicode replacement character. The CLI now rejects the file before initializing the OAuth database or binding a listener. `npm test` passed 32/32 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The test covers malformed encoding at startup. Concurrent configuration changes were not stress-tested.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
