@@ -168,13 +168,14 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 ### Standalone daemon benchmark
 
 - `npm test` passed 18/18 and `git diff --check` passed. `npm run benchmark:daemon` now measures five fresh daemon processes and a default ten-minute idle interval. It uses a synthetic workspace and OAuth registration with the daemon in Off mode. No client SDK, app UI, tunnel, or job runs inside the measured process.
-- A short five-second harness check on Apple M1 with Node 26.13.1 measured median process readiness of 173 ms and two RSS samples of 86,671,360 and 109,461,504 bytes. These samples are smoke evidence only. The ten-minute Off-mode run has started; T27 and A18 remain open.
+- A short five-second harness check on Apple M1 with Node 26.13.1 measured median process readiness of 173 ms and two RSS samples of 86,671,360 and 109,461,504 bytes. These samples are smoke evidence only.
+- The ten-minute baseline (`0f010fc`, `npm run --silent benchmark:daemon`) exited 0 on Apple M1, macOS 26.5.2, Node 26.13.1. Five fresh starts reached a 203 ms median and 492 ms max. Across 121 samples over 600.006 seconds after the ten-second warmup, Off-mode process RSS was 12,599,296 bytes median and 17,825,792 bytes p95. Mean CPU was 0.078% of one core. The host also ran local development commands during this interval. T27/A18 remain open for the deferred-load comparison and the other required workloads and components.
 
 ### Deferred MCP startup
 
 - Phase 1 / partial T27 and A18. Compared with `0f010fc`, the loopback daemon loads the MCP SDK on the first authorized workspace request. OAuth and local controls are ready at startup. The request is tracked before loading the SDK so a pause, workspace change, revocation, token expiry, or disconnect can cancel it.
 - `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1), including the OAuth-to-MCP demo and grant cancellation fixtures. `git diff --check` passed.
-- `npm run --silent benchmark:daemon -- 5 1`, run alongside tests, reported two Off-mode RSS samples of 65,175,552 and 86,441,984 bytes, mean CPU 0.097% of one core, and median readiness 315 ms. The short runs do not establish the memory target or a startup improvement. Both ten-minute Off-mode runs are pending. Active-mode memory, native dashboard, tunnel, and package measurements remain open.
+- `npm run --silent benchmark:daemon -- 5 1`, run alongside tests, reported two Off-mode RSS samples of 65,175,552 and 86,441,984 bytes, mean CPU 0.097% of one core, and median readiness 315 ms. The short runs do not establish the memory target or a startup improvement. The ten-minute deferred-load run is pending. Active-mode memory, native dashboard, tunnel, and package measurements remain open.
 
 ### Reject binary content in text tools
 
@@ -195,6 +196,10 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 
 - Partial S08/T08/F03. On Apple M1 with macOS 26.5.2 build `25F84` and Darwin `25.5.0`, a standalone temporary C probe compiled with `/usr/bin/clang -Wall -Wextra -Werror` and exited 0. `renameatx_np` accepted `RENAME_EXCL | RENAME_NOFOLLOW_ANY | 0x00000020` for a new file in a synthetic nested directory. `cmp` confirmed the destination bytes. The SDK 15.5 header declares `RENAME_NOFOLLOW_ANY` and omits `RENAME_RESOLVE_BENEATH`. The probe used the numeric value published by Apple and left no production code or fixtures. [Apple XNU flag definitions](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/stdio.h)
 - Apple’s current source applies `RENAME_RESOLVE_BENEATH` during pathname lookup, so the positive probe leaves concurrent parent movement and mount behavior unverified. Nested creates remain closed pending that evidence and review. The flag also provides no expected-file-content predicate for atomic replacement. [Apple XNU rename implementation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/vfs/vfs_syscalls.c)
+
+### Cancel in-flight requests when switching workspaces
+
+- Partial S06/S20/T06/T10. The synthetic loopback fixture leaves an authenticated MCP upload incomplete, then changes the selected workspace through the owner-only control socket. It verifies a connection reset, Off state after the switch, and rejection of the old grant for the new workspace even after resuming Review. `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1). This covers a pending upload and leaves active filesystem operation cancellation unverified.
 
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 

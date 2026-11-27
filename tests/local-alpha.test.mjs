@@ -509,7 +509,16 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await post('/workspace', { path: hiddenWorkspace })).status, 409)
   assert.equal((await post('/workspace', { path: hiddenAlias })).status, 409)
   assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
-  assert.equal((await post('/workspace', { path: nextWorkspace })).status, 204)
+  const switching = await startIncompleteUpload(service.mcpUrl, bearer)
+  try {
+    await delay(50)
+    assert.equal((await post('/workspace', { path: nextWorkspace })).status, 204)
+    assert.equal(await Promise.race([
+      switching.canceled, delay(600, 'still connected', { ref: false }),
+    ]), 'ECONNRESET')
+  } finally {
+    switching.queued.destroy()
+  }
   const paused = await fetch(service.mcpUrl, { headers: bearer })
   assert.equal((await paused.json()).error, 'REMOTE_PAUSED')
   assert.equal((await post('/mode', { mode: 'review' })).status, 204)
