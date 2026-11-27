@@ -50,20 +50,22 @@ function selectRange({ content, byteRange }, args) {
 }
 
 async function search(workspace, args, signal) {
+  const matchCap = 1024
+  const wanted = Math.min((args.offset ?? 0) + (args.limit ?? 50) + 1, matchCap)
   const matches = []
   let scanned = 0
   let files = 0
   let truncated = false
   async function walk(name, entry, depth) {
     signal.throwIfAborted()
-    if (++scanned > 512 || depth > 20 || matches.length >= 1024) {
+    if (++scanned > 512 || depth > 20) {
       truncated = true
       return
     }
     if (!entry || entry.type === 'directory') {
       for (const child of await workspace.list(name, signal)) {
         await walk(name ? name + '/' + child.name : child.name, child, depth + 1)
-        if (truncated) break
+        if (truncated || matches.length === wanted) break
       }
     } else if (entry.size <= byteLimit) {
       if (++files > 128) {
@@ -80,16 +82,19 @@ async function search(workspace, args, signal) {
       const lines = content.split(/\r?\n/)
       for (const [index, line] of lines.entries()) {
         if (line.includes(args.query)) matches.push({ path: name, line: index + 1, text: line.trim().slice(0, 200) })
-        if (matches.length >= 1024) {
-          truncated = true
-          break
-        }
+        if (matches.length === wanted) break
       }
     }
   }
   const base = args.path === '.' ? '' : (args.path ?? '')
-  await walk(base, base ? await workspace.info(base, signal) : null, 0)
-  return { ...page(matches, args), truncated }
+  try {
+    await walk(base, base ? await workspace.info(base, signal) : null, 0)
+  } catch (error) {
+    signal.throwIfAborted()
+    if (!(error instanceof WorkspaceLimit)) throw error
+    truncated = true
+  }
+  return { ...page(matches, args), truncated: truncated || matches.length === matchCap }
 }
 
 async function write(workspace, args, signal, prepared) {

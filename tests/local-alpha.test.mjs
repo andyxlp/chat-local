@@ -408,6 +408,23 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(names.includes('pipe.txt') || names.includes('credentials.txt'), false)
   assert.deepEqual((await call('search_files', { query: 'local fixture' })).structuredContent.entries
     .map(entry => entry.path), ['notes/nested.txt', 'sample.txt'])
+  await mkdir(join(workspace, 'search-fixture', 'z-large'), { recursive: true })
+  await writeFile(join(workspace, 'search-fixture', 'a-matches.txt'), 'page match one\npage match two\n')
+  for (let start = 0; start < 1024; start += 32) {
+    await Promise.all(Array.from({ length: 32 }, (_, index) =>
+      mkdir(join(workspace, 'search-fixture', 'z-large', String(start + index)))))
+  }
+  const searchPage = { query: 'page match', path: 'search-fixture', limit: 1 }
+  const firstPage = (await call('search_files', searchPage)).structuredContent
+  assert.deepEqual(firstPage, {
+    entries: [{ path: 'search-fixture/a-matches.txt', line: 1, text: 'page match one' }],
+    next_offset: 1, truncated: false,
+  })
+  const secondPage = (await call('search_files', { ...searchPage, offset: firstPage.next_offset })).structuredContent
+  assert.deepEqual(secondPage, {
+    entries: [{ path: 'search-fixture/a-matches.txt', line: 2, text: 'page match two' }],
+    next_offset: null, truncated: true,
+  })
   const { client } = await connectHarness({ url: service.mcpUrl, authorization: 'Bearer ' + tokens.access_token })
   try {
     assert.equal((await client.callTool({ name: 'read_file', arguments: { path: 'sample.txt' } })).content[0].text,

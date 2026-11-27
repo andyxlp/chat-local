@@ -201,6 +201,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 
 - Partial S06/S20/T06/T10. The synthetic loopback fixture leaves an authenticated MCP upload incomplete, then changes the selected workspace through the owner-only control socket. It verifies a connection reset, Off state after the switch, and rejection of the old grant for the new workspace even after resuming Review. `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1). This covers a pending upload and leaves active filesystem operation cancellation unverified.
 
+### Bounded search pagination
+
+- Partial F07/T17. Search stops when it has the requested page and one additional match to confirm continuation. If a directory scan hits the native entry limit, search returns the matches found before that limit and marks the result truncated. Within an unchanged workspace, offsets follow the same sorted traversal. Pages do not snapshot files across requests.
+- The loopback regression first returned `LIMIT_EXCEEDED` for a complete first page followed by a capped directory. It now verifies the first page and its continuation, then confirms that the second page keeps its match and reports truncation. `node --test tests/local-alpha.test.mjs` passed 2/2, `npm test` passed 18/18 on Apple M1 (macOS 26.5.2, Node 26.13.1), and `git diff --check` passed.
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
