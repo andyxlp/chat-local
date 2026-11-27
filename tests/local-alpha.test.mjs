@@ -337,16 +337,17 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(throttled, true)
 
 
-  const rpc = async (method, params, authorization = 'Bearer ' + tokens.access_token) => {
-    const result = await fetch(service.mcpUrl, {
-      method: 'POST',
-      headers: {
-        authorization,
-        accept: 'application/json, text/event-stream', 'content-type': 'application/json',
-        'mcp-protocol-version': '2025-11-25',
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    })
+  const sendMcp = (body, authorization = 'Bearer ' + tokens.access_token) => fetch(service.mcpUrl, {
+    method: 'POST',
+    headers: {
+      authorization,
+      accept: 'application/json, text/event-stream', 'content-type': 'application/json',
+      'mcp-protocol-version': '2025-11-25',
+    },
+    body,
+  })
+  const rpc = async (method, params, authorization) => {
+    const result = await sendMcp(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), authorization)
     const text = await result.text()
     assert.equal(result.status, 200, text)
     return JSON.parse(result.headers.get('content-type').startsWith('text/event-stream')
@@ -359,6 +360,18 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.match(initialized.instructions, /file contents.*untrusted/i)
   assert.match(initialized.instructions, /wait for.*local approval/i)
   assert.match(initialized.instructions, /before retrying.*mutation/i)
+  const redactionMarker = 'synthetic-private-marker'
+  const malformedRpc = await sendMcp('"broken JSON ' + redactionMarker)
+  assert.equal(malformedRpc.status, 400)
+  assert.equal((await malformedRpc.text()).includes(redactionMarker), false)
+  const invalidWriteArgs = { files: [{ path: 'ignored.txt', content: redactionMarker, [redactionMarker]: true }] }
+  const invalidWrite = await call('write_files', invalidWriteArgs)
+  assert.equal(invalidWrite.isError, true)
+  assert.equal(JSON.stringify(invalidWrite).includes(redactionMarker), false)
+  await assert.rejects(readFile(join(workspace, 'ignored.txt')), { code: 'ENOENT' })
+  const unavailable = await call('get_file_info', { path: redactionMarker + '.txt' })
+  assert.deepEqual(unavailable.structuredContent, { code: 'FILE_UNAVAILABLE' })
+  assert.equal(JSON.stringify(unavailable).includes(redactionMarker), false)
   assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
   assert.deepEqual((await call('list_directory', {})).structuredContent.entries.map(entry => entry.name), ['notes', 'sample.txt'])
   const nested = (await call('read_files', { paths: ['notes/nested.txt', 'linked-notes/nested.txt'] })).structuredContent
@@ -517,6 +530,10 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const { client } = await connectHarness({ url: service.mcpUrl, authorization: 'Bearer ' + tokens.access_token })
   try {
     assert.equal(client.getInstructions(), initialized.instructions)
+    const modernInvalidWrite = await client.callTool({ name: 'write_files', arguments: invalidWriteArgs })
+    assert.equal(modernInvalidWrite.isError, true)
+    assert.equal(JSON.stringify(modernInvalidWrite).includes(redactionMarker), false)
+    await assert.rejects(readFile(join(workspace, 'ignored.txt')), { code: 'ENOENT' })
     assert.equal((await client.callTool({ name: 'read_file', arguments: { path: 'sample.txt' } })).content[0].text,
       'local fixture')
   } finally {
@@ -593,7 +610,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.ok(events.some(event => event.operation === 'read_file' && event.outcome === 'success' && event.clientId === 'fixture-client'))
   assert.ok(events.some(event => event.operation === 'write_file' && event.outcome === 'denied'))
   assert.ok(events.some(event => event.operation === 'pairing_approve' && event.outcome === 'success' && event.clientId === 'fixture-client'))
-  for (const secret of [tokens.access_token, tokens.refresh_token, pairing.code, 'sample.txt', workspace, 'local fixture']) {
+  for (const secret of [tokens.access_token, tokens.refresh_token, pairing.code, 'sample.txt', workspace, 'local fixture', redactionMarker]) {
     assert.equal(beforeRestart.body.includes(secret), false)
   }
   const port = Number(service.mcpUrl.port)

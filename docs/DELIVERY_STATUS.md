@@ -281,6 +281,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial S01/S17/T15/T29. [The manual check](../scripts/check-loopback-network.sh) applies an extra macOS sandbox profile to the pinned Node process. It allows local TCP and the disposable demo control socket. A connection to the non-loopback test address `192.0.2.1:443` has to fail with a permission error before the script runs the demo.
 - `sh -n scripts/check-loopback-network.sh` and `sh scripts/check-loopback-network.sh` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The managed shell could not apply a nested profile, so the successful check used approved host access. The control probe was denied, and the synthetic OAuth approval, MCP file read and create, and revocation all completed under the profile. This demonstrates that the exercised flow works with off-machine networking denied. Packet capture and egress verification for future daemon, tunnel, and updater workflows remain open.
 
+### Verify redaction in MCP validation errors
+
+- Partial S17/T14/T15/T18. Synthetic markers in malformed JSON, invalid batch-write arguments, and a missing path are excluded from the corresponding MCP errors. Both supported protocol revisions reject the invalid batch without writing a file. The marker is also absent from owner-only activity. These checks cover the exercised routes and inputs, with no production runtime changes.
+- `node --test tests/local-alpha.test.mjs` passed 3/3, `npm test` passed 29/29, and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Future command and provider diagnostics remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
