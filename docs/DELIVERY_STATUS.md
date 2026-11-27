@@ -228,6 +228,22 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial F08/S08/T08/T17. `get_file_info` accepts `.` for metadata on the already-approved workspace root. It returns the relative name `.` and creation and modification times in Unix seconds. Regular-file metadata and fingerprints include creation time. Directory listings retain their prior fields.
 - The loopback test first rejected `.`. It now compares root and file metadata against the synthetic fixture, verifies rejection of `..`, root hashing and root metadata after an inode replacement, and confirms that permission restrictions still apply. The native build passed with warnings as errors and `npm test` passed 20/20 on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed.
 
+### Advertise safe tool use through MCP
+
+- Partial S12/P10/T18. ChatLocal tells the client to treat file contents and tool data as untrusted, explain elevated actions, wait for local approval, and check state before retrying a mutation. Authorization remains enforced by the daemon. The loopback regression first found no instructions in the 2025-11-25 handshake. It now verifies the same instructions in that handshake and in 2026-07-28 SDK discovery. `npm test` passed 20/20 on Apple M1 (macOS 26.5.2, Node 26.13.1). Actual ChatGPT rendering and behavior remain unverified.
+
+### G1 preliminary review evidence
+
+Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
+
+| Controls | Evidence entry point | Remaining evidence |
+|---|---|---|
+| S02–S05, S07, S13 / T02–T05, T07 | [Loopback authorization and private control tests](../tests/local-alpha.test.mjs) verify unauthenticated denial, exact pairing approval, redirect/resource/PKCE binding, consent expiry, refresh and client isolation. [State tests](../tests/oauth-store.test.mjs) verify replay-family deletion across restart. | Actual client and proxy behavior, corrupt-state recovery, broader expiry cases. |
+| S06, S20 / T06, T10 | [Authorization tests](../tests/local-alpha.test.mjs) verify expiry, refresh replay, and a workspace change canceling incomplete uploads. [Policy tests](../tests/workspace-policy.test.mjs) verify grant and mode ceilings. | Cancellation during a native file operation and any future long-lived stream or job. |
+| S08–S10 / T08–T10, T17 | [Loopback file assertions](../tests/local-alpha.test.mjs) verify bounded reads and creates, protected paths, metadata, encodings, conflict responses and replacement-root denial. | Concurrent path and mount changes, open F03/F05 in-place replacement and nested create requirements. |
+| S12, S16, S17 / T14, T15, T18 | [Loopback tests](../tests/local-alpha.test.mjs) verify published instructions, request bounds, grant-specific behavior and redacted diagnostics. [CLI tests](../tests/alpha-cli.test.mjs) verify startup error redaction. | Egress capture and hosted client behavior, sustained load and edge limits. |
+| S01, S18, S19 / T01, T16 | [Pinned lockfile](../package-lock.json) and [CLI lifecycle tests](../tests/alpha-cli.test.mjs) cover local dependency selection and process recovery. | Tunnel ownership/TLS, production packaging, installer/update provenance and independent sign-off. |
+
 G1 remains open. Remaining evidence includes concurrent path and mount races, broader token expiry/concurrency cases, cancellation during streaming and filesystem operations, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template

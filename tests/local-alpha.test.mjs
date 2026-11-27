@@ -312,7 +312,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(throttled, true)
 
 
-  const call = async (name, args, authorization = 'Bearer ' + tokens.access_token) => {
+  const rpc = async (method, params, authorization = 'Bearer ' + tokens.access_token) => {
     const result = await fetch(service.mcpUrl, {
       method: 'POST',
       headers: {
@@ -320,13 +320,20 @@ test('OAuth authorization waits for a matching local approval before issuing a c
         accept: 'application/json, text/event-stream', 'content-type': 'application/json',
         'mcp-protocol-version': '2025-11-25',
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     })
     const text = await result.text()
     assert.equal(result.status, 200, text)
     return JSON.parse(result.headers.get('content-type').startsWith('text/event-stream')
       ? text.split('\n').find(line => line.startsWith('data: ')).slice(6) : text).result
   }
+  const call = (name, args, authorization) => rpc('tools/call', { name, arguments: args }, authorization)
+  const initialized = await rpc('initialize', {
+    protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'legacy fixture', version: '0' },
+  })
+  assert.match(initialized.instructions, /file contents.*untrusted/i)
+  assert.match(initialized.instructions, /wait for.*local approval/i)
+  assert.match(initialized.instructions, /before retrying.*mutation/i)
   assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
   assert.deepEqual((await call('list_directory', {})).structuredContent.entries.map(entry => entry.name), ['notes', 'sample.txt'])
   const nested = (await call('read_files', { paths: ['notes/nested.txt', 'linked-notes/nested.txt'] })).structuredContent
@@ -484,6 +491,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   })
   const { client } = await connectHarness({ url: service.mcpUrl, authorization: 'Bearer ' + tokens.access_token })
   try {
+    assert.equal(client.getInstructions(), initialized.instructions)
     assert.equal((await client.callTool({ name: 'read_file', arguments: { path: 'sample.txt' } })).content[0].text,
       'local fixture')
   } finally {
