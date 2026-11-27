@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chmod, link, mkdtemp, mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, mkdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { connectHarness } from './support/mcp-harness.mjs'
@@ -137,17 +137,23 @@ test('the owner-selected workspace survives restart with access off and requires
     await rm(directory, { recursive: true, force: true })
   })
   const socket = join(state, 'control.sock')
-  const ownerStatus = async () => {
-    const response = await control(socket, '/status', { headers: { authorization: service.controlAuthorization } })
+  const ownerGet = async path => {
+    const response = await control(socket, path, { headers: { authorization: service.controlAuthorization } })
     assert.equal(response.status, 200)
     return JSON.parse(response.body)
   }
+  const ownerStatus = () => ownerGet('/status')
+  const noWorkspace = { path: null, selected: false, remembered: false, available: false }
+  assert.deepEqual(await ownerGet('/workspace'), noWorkspace)
+  assert.equal((await control(socket, '/workspace')).status, 401)
   const ownerPost = (path, payload) => control(socket, path, {
     method: 'POST', headers: { authorization: service.controlAuthorization },
     body: JSON.stringify(payload),
   })
   const selected = await ownerPost('/workspace', { path: workspace })
   assert.equal(selected.status, 204)
+  const originalDetails = { path: await realpath(workspace), selected: true, remembered: true, available: true }
+  assert.deepEqual(await ownerGet('/workspace'), originalDetails)
   const approvedStatus = await ownerStatus()
   assert.ok(approvedStatus.workspaceId)
   assert.equal(approvedStatus.remoteEnabled, false)
@@ -159,6 +165,10 @@ test('the owner-selected workspace survives restart with access off and requires
       return true
     },
   })
+  const remoteWorkspace = await fetch(new URL('/workspace', service.mcpUrl), { headers: { authorization } })
+  assert.equal(remoteWorkspace.status, 404)
+  assert.deepEqual(await remoteWorkspace.json(), { error: 'NOT_FOUND' })
+  assert.equal(JSON.stringify(await ownerGet('/diagnostics')).includes(originalDetails.path), false)
   const restart = async options => {
     await service.close()
     service = await startLocalAlpha(state, { client, port, ...options })
@@ -174,23 +184,32 @@ test('the owner-selected workspace survives restart with access off and requires
   } finally {
     await recovered.client.close()
   }
+  const moved = join(directory, 'moved-workspace')
+  await rename(workspace, moved)
+  assert.deepEqual(await ownerGet('/workspace'), { ...originalDetails, available: false })
+  await rename(moved, workspace)
   const override = join(directory, 'override')
   await mkdir(override)
   await restart({ workspace: override })
   assert.notEqual((await ownerStatus()).workspaceId, approvedStatus.workspaceId)
-  const moved = join(directory, 'moved-workspace')
+  assert.deepEqual(await ownerGet('/workspace'), {
+    path: await realpath(override), selected: true, remembered: false, available: true,
+  })
   await rename(workspace, moved)
   await mkdir(workspace)
   await restart()
   assert.deepEqual(await ownerStatus(), { ...approvedStatus, workspaceId: null })
+  assert.deepEqual(await ownerGet('/workspace'), { ...originalDetails, selected: false, available: false })
   assert.equal((await ownerPost('/mode', { mode: 'review' })).status, 409)
   await rm(workspace, { recursive: true })
   await rename(moved, workspace)
   await restart()
   assert.deepEqual(await ownerStatus(), approvedStatus)
+  assert.deepEqual(await ownerGet('/workspace'), originalDetails)
   assert.equal((await ownerPost('/workspace', { path: null })).status, 204)
   await restart()
   assert.deepEqual(await ownerStatus(), { ...approvedStatus, workspaceId: null })
+  assert.deepEqual(await ownerGet('/workspace'), noWorkspace)
 })
 
 test('OAuth authorization waits for a matching local approval before issuing a code', async t => {

@@ -61,7 +61,7 @@ try {
   process.exit(1)
 }
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
-const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace ABSOLUTE_PATH|--clear, approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
+const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace [ABSOLUTE_PATH|--clear], approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
 
 async function control(path, payload) {
   const result = await requestControl(join(state, 'control.sock'), service.controlAuthorization, path, payload)
@@ -82,7 +82,8 @@ try {
       } else if (command === 'clear-activity') console.log(await control('/activity/clear', {}))
       else if (command === 'workspace') {
         const path = line.trim().slice('workspace'.length).trimStart()
-        console.log(await control('/workspace', { path: path === '--clear' ? null : path }))
+        const payload = path ? { path: path === '--clear' ? null : path } : undefined
+        console.log(await control('/workspace', payload))
       } else if (command === 'mode') console.log(await control('/mode', { mode: first }))
       else if (command === 'approve' || command === 'deny') {
         console.log(await control('/' + command, { id: first, code: second }))

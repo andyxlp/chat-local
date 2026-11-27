@@ -341,6 +341,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial F18/P20/S08/S20/R07/T08/T10/T22. The authenticated local workspace command now saves the canonical directory path and opaque identity in private SQLite state. Startup can restore that choice only when the selected directory still has the same identity. Access starts Off. An explicitly supplied startup workspace overrides the remembered choice for that run. `workspace --clear` forgets the choice and pauses access. Revocation remains a separate action.
 - The synthetic loopback test first lost the selection on restart. It now verifies same-directory recovery and read access with the original grant after the owner resumes, rejection of a replacement directory, restoration of the original directory, a temporary startup override, and durable clear. A direct CLI smoke test with `--remembered-workspace` confirmed fresh empty state, selection, restart, and `workspace --clear`. `npm test` passed 34/34 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The native picker remains open.
 
+### Show the current workspace privately to the owner
+
+- Partial P11/P20/F18/S07/S17/T07/T08/T15. `workspace` without arguments uses the authenticated Unix control to show the selected or remembered path and recheck directory identity. It distinguishes no choice, a temporary override, and an unavailable remembered directory. This read-only view makes no policy or grant changes. MCP and the shareable diagnostic preview continue to omit the path.
+- The synthetic fixture first received 404 from the private view. It now verifies the fresh, selected, moved, overridden, replaced and cleared states and denial on the MCP listener and unauthenticated Unix socket. The direct CLI smoke test verified `workspace`. `npm test` passed 34/34 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The view checks directory identity at request time. The file helper still rechecks permissions and containment on each operation.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

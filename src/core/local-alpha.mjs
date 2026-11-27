@@ -59,6 +59,11 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   const controlCredential = Buffer.from(controlAuthorization)
   let workspace = workspacePath ? await openWorkspace(workspacePath, stateDirectory) : undefined
   const state = { remoteEnabled: false, mode: 'review', workspaceId: workspace?.id ?? null }
+  async function resolveWorkspace(selection) {
+    if (!selection) return undefined
+    const candidate = await openWorkspace(selection.path, stateDirectory).catch(() => undefined)
+    return candidate?.id === selection.id ? candidate : undefined
+  }
   let pause = new AbortController()
   const activeByGrant = new Map()
   const activeByClient = new Map()
@@ -122,6 +127,21 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
       return json(response, 401, { error: 'AUTH_REQUIRED' })
     }
     if (request.url === '/status' && request.method === 'GET') return json(response, 200, state)
+    if (request.url === '/workspace' && request.method === 'GET') {
+      try {
+        const remembered = store.workspaceSelection()
+        const selected = workspace
+        const choice = selected ? { path: selected.canonicalPath, id: selected.id } : remembered
+        return json(response, 200, {
+          path: choice?.path ?? null,
+          selected: Boolean(selected),
+          remembered: Boolean(choice && choice.id === remembered?.id),
+          available: Boolean(await resolveWorkspace(choice)),
+        })
+      } catch {
+        return json(response, 503, { error: 'WORKSPACE_UNAVAILABLE' })
+      }
+    }
     if (request.url === '/diagnostics' && request.method === 'GET') {
       try {
         const { events, degraded } = store.activity.history()
@@ -304,14 +324,8 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     await chmod(socketPath, 0o600)
     store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'), cancelGrant)
     if (!workspacePath) {
-      const remembered = store.workspaceSelection()
-      if (remembered) {
-        const selected = await openWorkspace(remembered.path, stateDirectory).catch(() => undefined)
-        if (selected?.id === remembered.id) {
-          workspace = selected
-          state.workspaceId = selected.id
-        }
-      }
+      workspace = await resolveWorkspace(store.workspaceSelection())
+      state.workspaceId = workspace?.id ?? null
     }
     await listen(mcp, { port, host: '127.0.0.1' })
     resource = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`)
