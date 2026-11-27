@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { execFile, spawn } from 'node:child_process'
+import { lstat, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { startLocalAlpha } from '../src/core/local-alpha.mjs'
 
 const run = promisify(execFile)
 const entry = fileURLToPath(new URL('../src/cli/alpha.mjs', import.meta.url))
@@ -26,4 +28,57 @@ test('CLI startup failure reports invalid registration without echoing credentia
     assert.equal(error.stderr.includes(directory), false)
     return true
   })
+})
+
+test('alpha preserves its state and listening port after an interrupted process', { timeout: 10000 }, async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-restart-')
+  const workspace = join(directory, 'workspace')
+  const state = join(directory, 'state')
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(workspace)
+  const moduleUrl = new URL('../src/core/local-alpha.mjs', import.meta.url)
+  const script = `
+    import { startLocalAlpha } from ${JSON.stringify(moduleUrl.href)}
+    const service = await startLocalAlpha(process.argv[1], { workspace: process.argv[2] })
+    console.log(service.mcpUrl.href)
+  `
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script, state, workspace],
+    { stdio: ['ignore', 'pipe', 'ignore'] })
+  const exited = once(child, 'exit')
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await exited
+    await rm(directory, { recursive: true, force: true })
+  })
+  const [line] = await Promise.race([
+    once(child.stdout, 'data'),
+    exited.then(() => { throw new Error('Fixture daemon exited before listening') }),
+  ])
+  const url = new URL(line.toString().trim())
+  await assert.rejects(startLocalAlpha(state, { workspace }), { code: 'EADDRINUSE' })
+  assert.equal((await fetch(url)).status, 401)
+  const originalStore = await lstat(join(state, 'oauth.sqlite'))
+  child.kill('SIGKILL')
+  assert.deepEqual(await exited, [null, 'SIGKILL'])
+  assert.equal((await lstat(join(state, 'control.sock'))).isSocket(), true)
+  const recovered = await startLocalAlpha(state, { workspace, port: Number(url.port) })
+  try {
+    assert.equal(recovered.mcpUrl.href, url.href)
+    assert.equal((await fetch(url)).status, 401)
+    assert.equal((await lstat(join(state, 'oauth.sqlite'))).ino, originalStore.ino)
+  } finally {
+    await recovered.close()
+  }
+})
+
+test('alpha refuses to replace a non-socket at the reserved control path', async t => {
+  const state = await mkdtemp('/tmp/chatlocal-control-')
+  t.after(() => rm(state, { recursive: true, force: true }))
+  const unexpected = join(state, 'control.sock')
+  await writeFile(unexpected, 'fixture', { mode: 0o600 })
+  await assert.rejects(startLocalAlpha(state), { code: 'EADDRINUSE' })
+  assert.equal(await readFile(unexpected, 'utf8'), 'fixture')
+  await rm(unexpected)
+  const service = await startLocalAlpha(state)
+  await service.close()
 })

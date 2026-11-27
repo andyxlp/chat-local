@@ -7,6 +7,7 @@ import { createIssuer } from './auth/issuer.mjs'
 import { openOAuthStore } from './auth/store.mjs'
 import { openWorkspace } from './files/workspace.mjs'
 import { workspaceHandler } from './files/mcp.mjs'
+import { acquireControlLease } from './state/control-lease.mjs'
 import { workspaceDenial } from './policy/workspace.mjs'
 
 function listen(server, options) {
@@ -255,6 +256,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   mcp.setTimeout(10_000, socket => socket.destroy())
   const socketPath = join(stateDirectory, 'control.sock')
   if (Buffer.byteLength(socketPath) >= 104) throw new Error('Control socket path exceeds macOS limit')
+  const releaseControl = await acquireControlLease(stateDirectory, socketPath)
   try {
     await listen(control, { path: socketPath })
     await chmod(socketPath, 0o600)
@@ -263,17 +265,31 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     resource = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`)
     if (client) issuer = createIssuer(resource, client, store.Adapter)
   } catch (error) {
-    await Promise.allSettled([close(control), close(mcp)])
-    store?.close()
+    try {
+      await Promise.allSettled([close(control), close(mcp)])
+      store?.close()
+    } finally {
+      releaseControl()
+    }
     throw error
   }
+  let closing
   return {
     controlAuthorization,
     mcpUrl: resource,
-    async close() {
-      setMode('off')
-      await Promise.all([close(control), close(mcp)])
-      store?.close()
+    close() {
+      closing ??= (async () => {
+        setMode('off')
+        try {
+          const results = await Promise.allSettled([close(control), close(mcp)])
+          store.close()
+          const failed = results.find(result => result.status === 'rejected')
+          if (failed) throw failed.reason
+        } finally {
+          releaseControl()
+        }
+      })()
+      return closing
     },
   }
 }
