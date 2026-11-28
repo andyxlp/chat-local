@@ -95,11 +95,12 @@ export async function openWorkspace(path, stateDirectory) {
           })
           await once(cleanup, 'close').catch(() => {})
         }
+        const truncated = action === 'list' && code === 3
         if (commitRequested && code === null) reject(new WorkspaceOutcomeUnknown())
         else if (code === 2 && creating) reject(new WorkspaceConflict('File already exists'))
-        else if (code === 3) reject(new WorkspaceLimit('Workspace operation limit reached'))
-        else if (code !== 0 || size > limit) reject(new Error('File unavailable'))
-        else resolve(Buffer.concat(chunks))
+        else if (code === 3 && !truncated) reject(new WorkspaceLimit('Workspace operation limit reached'))
+        else if ((code !== 0 && !truncated) || size > limit) reject(new Error('File unavailable'))
+        else resolve({ output: Buffer.concat(chunks), truncated })
       })
       if (creating) child.stdin.write(input)
       else child.stdin.end(input)
@@ -110,15 +111,19 @@ export async function openWorkspace(path, stateDirectory) {
     canonicalPath: root,
     id: createHash('sha256').update(JSON.stringify(rootArgs)).digest('hex'),
     async list(name, signal) {
-      return decodeEntries(await run('list', name, '', signal)).sort((a, b) => a.name < b.name ? -1 : Number(a.name > b.name))
+      const { output, truncated } = await run('list', name, '', signal)
+      const entries = decodeEntries(output).sort((a, b) => a.name < b.name ? -1 : Number(a.name > b.name))
+      return { entries, truncated }
     },
     async info(name, signal, includeHash = false) {
-      const output = await run(includeHash ? 'fingerprint' : 'info', name, '', signal)
+      const { output } = await run(includeHash ? 'fingerprint' : 'info', name, '', signal)
       const [entry] = decodeEntries(output, name === '.' && !includeHash)
       if (!entry || (includeHash && !entry.sha256)) throw new Error('File unavailable')
       return entry
     },
-    read: (name, signal) => run('read', name, '', signal),
+    async read(name, signal) {
+      return (await run('read', name, '', signal)).output
+    },
     async create(name, content, signal, commitExpiresAt) {
       await run('create', name, content, signal, commitExpiresAt)
     },

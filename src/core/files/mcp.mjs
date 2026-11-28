@@ -73,7 +73,12 @@ async function search(workspace, args, signal) {
       return
     }
     if (!entry || entry.type === 'directory') {
-      for (const child of await workspace.list(name, signal)) {
+      const listing = await workspace.list(name, signal)
+      if (listing.truncated) {
+        truncated = true
+        return
+      }
+      for (const child of listing.entries) {
         await walk(name ? name + '/' + child.name : child.name, child, depth + 1)
         if (truncated || matches.length === wanted) break
       }
@@ -192,9 +197,12 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       return result({ files })
     })
     register('list_directory', {
-      description: 'List approved entries with pagination.',
+      description: 'List approved entries with pagination and report any scan limit.',
       inputSchema: schema({ path, ...pageFields }, []), annotations: { readOnlyHint: true },
-    }, 'read', async (args, signal) => result(page(await workspace.list(args.path === '.' ? '' : (args.path ?? ''), signal), args)))
+    }, 'read', async (args, signal) => {
+      const { entries, truncated } = await workspace.list(args.path === '.' ? '' : (args.path ?? ''), signal)
+      return result({ ...page(entries, args), truncated })
+    })
     register('get_file_info', {
       description: 'Return approved metadata. Use . for the workspace root. Request include_sha256 for a regular file up to 256 KiB.',
       inputSchema: schema({ path, include_sha256: { type: 'boolean' } }, ['path']),

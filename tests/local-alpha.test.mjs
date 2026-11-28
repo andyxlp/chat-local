@@ -648,7 +648,9 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(tokenEndpoint.status, 400)
   await tokenEndpoint.body.cancel()
   assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
-  assert.deepEqual((await call('list_directory', {})).structuredContent.entries.map(entry => entry.name), ['notes', 'sample.txt'])
+  const rootListing = (await call('list_directory', {})).structuredContent
+  assert.deepEqual(rootListing.entries.map(entry => entry.name), ['notes', 'sample.txt'])
+  assert.equal(rootListing.truncated, false)
   const nested = (await call('read_files', { paths: ['notes/nested.txt', 'linked-notes/nested.txt'] })).structuredContent
   assert.equal(nested.files[0].content, 'first\nlocal fixture in notes\n')
   assert.equal(nested.files[1].code, 'FILE_UNAVAILABLE')
@@ -791,6 +793,20 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     await Promise.all(Array.from({ length: 32 }, (_, index) =>
       mkdir(join(workspace, 'search-fixture', 'z-large', String(start + index)))))
   }
+  const largeListing = { path: 'search-fixture/z-large', limit: 2 }
+  const firstListing = (await call('list_directory', largeListing)).structuredContent
+  assert.equal(firstListing.truncated, true)
+  assert.equal(firstListing.next_offset, 2)
+  assert.equal(firstListing.entries.length, 2)
+  assert.ok(firstListing.entries.every(entry => entry.type === 'directory' && /^\d+$/.test(entry.name)))
+  const nextListing = (await call('list_directory', { ...largeListing, offset: firstListing.next_offset })).structuredContent
+  assert.equal(nextListing.truncated, true)
+  assert.equal(nextListing.next_offset, 4)
+  assert.equal(nextListing.entries.length, 2)
+  assert.ok(firstListing.entries[1].name < nextListing.entries[0].name)
+  const lastListing = (await call('list_directory', { ...largeListing, offset: 1000, limit: 100 })).structuredContent
+  assert.equal(lastListing.truncated, true)
+  assert.equal(lastListing.next_offset, null)
   const searchPage = { query: 'page match', path: 'search-fixture', limit: 1 }
   const firstPage = (await call('search_files', searchPage)).structuredContent
   assert.deepEqual(firstPage, {

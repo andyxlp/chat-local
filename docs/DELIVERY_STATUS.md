@@ -371,6 +371,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F04/S06/S16/R08/T17 · `feature/chatlocal-v1`, baseline `39b5050`. When a write batch reaches its work deadline, the response preserves confirmed results, distinguishes the interrupted item, and identifies later items that never ran. An unconfirmed commit keeps `OUTCOME_UNKNOWN`. Access cancellation and grant expiry still gate the response.
 - The authenticated loopback regression injects a deadline during the second native create in a three-file batch. The old response discarded the earlier result with `FILE_UNAVAILABLE`. The new response contains the first file's hash, `OPERATION_TIMEOUT` for the interrupted file, and `NOT_ATTEMPTED` for the last file. The fixture verifies the first file's bytes and both other paths are absent. The focused test, `npm test` (36/36), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The test injects the deadline and uses the real loopback listener and file helper.
 
+### Paginate bounded directory listings
+
+- 2026-11-28 · partial F06/S08/S16/T08/T17 · `feature/chatlocal-v1`, baseline `c0b6501`. A directory that exceeds the native scan budget now returns paginated, approved entries with `truncated: true`. The helper still validates the workspace, directory and private state before accepting the result. A null continuation after truncation marks the end of the collected entries. Recursive search retains its bounded traversal.
+- The authenticated fixture covers a directory with 1,024 child directories. It verifies two ordered pages, the final page without a continuation, and the truncation marker on each. The same fixture covers an ordinary listing and the separate search cap. The focused test, `npm test` (36/36), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Listing beyond the per-directory scan cap and snapshot pagination remain open.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
