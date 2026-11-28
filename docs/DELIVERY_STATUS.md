@@ -541,6 +541,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F01/F02/F08/S08/S09/S16/T08/T17 · `feature/chatlocal-v1`, baseline `e5d5c18`. A file above 256 KiB returns `LIMIT_EXCEEDED` after checking the named file, parent, approved root, and private state identities. This applies to single reads, ranges, and per-item batch failures. Protected names and symlinks still return `FILE_UNAVAILABLE`.
 - The authenticated regression first returned `FILE_UNAVAILABLE` for an approved oversized file. It now checks the limit response, generic denial for a protected file and symlink, and successful reading of a later small item in the same batch. `npm test` (52/52) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Large-file chunking remains pending.
 
+### Check the expected hash before decoding an edit source
+
+- 2026-11-28 · partial F05/S10/T17 · `feature/chatlocal-v1`, baseline `ce80819`. `edit_file` checks the original bytes against the expected hash before attempting text decoding. A stale edit returns `VERSION_CONFLICT` even when the latest file is binary or malformed text. Matching bytes still have to pass text validation.
+- The authorized loopback fixture first returned `INVALID_TEXT_ENCODING` after a local update changed a text file to binary. It now checks both edit call modes with the stale hash, verifies a matching binary hash still returns `INVALID_TEXT_ENCODING`, and checks that the updated bytes remain intact. `npm test` (52/52) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1).
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

@@ -1050,6 +1050,15 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     path: 'sample.txt', content: 'replaced', expected_sha256,
   })).structuredContent.code, 'VERSION_CONFLICT')
   assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), 'changed by owner')
+  const nonTextUpdate = Buffer.from([0x00, 0xff, 0x01, 0xfe])
+  await writeFile(join(workspace, 'sample.txt'), nonTextUpdate)
+  for (const preview of [true, false]) {
+    assert.equal((await call('edit_file', { ...edit, preview })).structuredContent.code, 'VERSION_CONFLICT')
+  }
+  assert.equal((await call('edit_file', {
+    ...edit, expected_sha256: createHash('sha256').update(nonTextUpdate).digest('hex'), preview: true,
+  })).structuredContent.code, 'INVALID_TEXT_ENCODING')
+  assert.deepEqual(await readFile(join(workspace, 'sample.txt')), nonTextUpdate)
   await writeFile(join(workspace, 'sample.txt'), 'local fixture')
   assert.equal((await call('write_files', { files: [
     { path: 'must-not-create.txt', content: 'no side effects' }, { path: '.env', content: 'denied' },

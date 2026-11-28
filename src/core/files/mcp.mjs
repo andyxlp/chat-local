@@ -294,8 +294,9 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       inputSchema: inputSchemas.edit_file,
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', async (args, signal) => {
-      const file = decodeWorkspaceText(await workspace.read(args.path, signal))
-      if (file.metadata.sha256 !== args.expected_sha256.toLowerCase()) return failure('VERSION_CONFLICT')
+      const source = await workspace.read(args.path, signal)
+      if (hash(source) !== args.expected_sha256.toLowerCase()) return failure('VERSION_CONFLICT')
+      const file = decodeWorkspaceText(source)
       const { content } = file
       const start = content.indexOf(args.old_text)
       if (start < 0 || content.indexOf(args.old_text, start + 1) >= 0) return failure('EDIT_NOT_UNIQUE')
