@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import fsPromises, { chmod, link, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import Provider from 'oidc-provider'
 import { connectHarness } from './support/mcp-harness.mjs'
 import { startLocalAlpha, startSyntheticLocalAlpha } from '../src/core/local-alpha.mjs'
@@ -395,6 +396,99 @@ test('synthetic publication stays bound to the original fixture after a workspac
   assert.equal(await readFile(join(workspace, write.path), 'utf8'), write.content)
   assert.deepEqual(await readdir(alternate), ['sample.txt'])
   assert.equal((await readdir(state)).some(name => name.startsWith('.chatlocal-')), false)
+})
+
+test('enabled file tools withhold results when a directory moves during a native operation', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-native-snapshot-')
+  const state = join(directory, 'state')
+  const workspace = join(directory, 'workspace')
+  const parent = join(workspace, 'approved')
+  const detached = join(directory, 'detached')
+  const helper = join(directory, 'snapshot-fixture')
+  const source = fileURLToPath(new URL('./support/workspace-snapshot-fixture.c', import.meta.url))
+  let service
+  t.after(async () => {
+    await service?.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  execFileSync('/usr/bin/clang', ['-Wall', '-Wextra', '-Werror', '-O2', source, '-o', helper])
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(parent, { recursive: true })
+  await writeFile(join(parent, 'sample.txt'), 'approved snapshot fixture')
+  const clientId = 'snapshot-fixture'
+  service = await startLocalAlpha(state, {
+    workspace, client: { client_id: clientId, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' },
+  })
+  const post = (path, payload) => control(join(state, 'control.sock'), path, {
+    method: 'POST', headers: { authorization: service.controlAuthorization }, body: JSON.stringify(payload),
+  })
+  assert.equal((await post('/mode', { mode: 'review' })).status, 204)
+  const authorization = await pairSyntheticClient({
+    mcpUrl: service.mcpUrl, clientId,
+    decide: async pairing => (await post('/approve', pairing)).status === 204,
+  })
+  const { client } = await connectHarness({ url: service.mcpUrl, authorization })
+  const originalSpawn = spawn
+  let checkpoint
+  const intercept = t.mock.method(childProcess, 'spawn', (command, args, options) => {
+    if (!checkpoint || args[0] !== checkpoint.action || args[7] !== checkpoint.path) {
+      return originalSpawn(command, args, options)
+    }
+    const { ready } = checkpoint
+    const child = originalSpawn(helper, args, { ...options, stdio: ['pipe', 'pipe', 'ignore', 'pipe'] })
+    const barrier = child.stdio[3]
+    const closed = once(child, 'close')
+    barrier.on('error', error => ready.reject(error))
+    barrier.once('data', bytes => {
+      if (bytes.toString() === 'R') ready.resolve({ barrier, closed })
+      else ready.reject(new Error('Unexpected snapshot fixture checkpoint'))
+    })
+    return child
+  })
+  syncBuiltinESMExports()
+  try {
+    for (const [name, args, action, movedDirectory = parent] of [
+      ['read_file', { path: 'approved/sample.txt' }, 'read'],
+      ['read_file', { path: 'approved/sample.txt' }, 'read', workspace],
+      ['get_file_info', { path: 'approved/sample.txt' }, 'info'],
+      ['get_file_info', { path: 'approved/sample.txt', include_sha256: true }, 'fingerprint'],
+      ['list_directory', { path: 'approved' }, 'list'],
+      ['search_files', { path: 'approved', query: 'snapshot fixture' }, 'list'],
+    ]) {
+      const ready = Promise.withResolvers()
+      checkpoint = { action, path: args.path, ready }
+      const pending = client.callTool({ name, arguments: args })
+      const snapshot = await Promise.race([ready.promise, pending.then(() => null)])
+      assert.ok(snapshot, `${name} completed before the native checkpoint`)
+      const { barrier, closed } = snapshot
+      let moved = false
+      try {
+        await rename(movedDirectory, detached)
+        moved = true
+        await mkdir(parent, { recursive: true })
+        await writeFile(join(parent, 'sample.txt'), 'replacement snapshot fixture')
+        barrier.end('C')
+        assert.deepEqual(await closed, [1, null], `${name} must fail the native identity check`)
+        const denied = await pending
+        assert.equal(denied.isError, true)
+        assert.deepEqual(denied.structuredContent, { code: 'FILE_UNAVAILABLE' })
+        assert.deepEqual(denied.content, [{ type: 'text', text: 'FILE_UNAVAILABLE' }])
+      } finally {
+        barrier.end()
+        await pending.catch(() => {})
+        if (moved) {
+          await rm(movedDirectory, { recursive: true, force: true })
+          await rename(detached, movedDirectory)
+        }
+        checkpoint = undefined
+      }
+      assert.notEqual((await client.callTool({ name, arguments: args })).isError, true)
+    }
+  } finally {
+    intercept.mock.restore()
+    syncBuiltinESMExports()
+    await client.close()
+  }
 })
 
 test('the owner-selected workspace survives restart with access off and requires the same directory identity', async t => {
