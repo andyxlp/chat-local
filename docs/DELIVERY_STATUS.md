@@ -346,6 +346,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - Partial P11/P20/F18/S07/S17/T07/T08/T15. `workspace` without arguments uses the authenticated Unix control to show the selected or remembered path and recheck directory identity. It distinguishes no choice, a temporary override, and an unavailable remembered directory. This read-only view makes no policy or grant changes. MCP and the shareable diagnostic preview continue to omit the path.
 - The synthetic fixture first received 404 from the private view. It now verifies the fresh, selected, moved, overridden, replaced and cleared states and denial on the MCP listener and unauthenticated Unix socket. The direct CLI smoke test verified `workspace`. `npm test` passed 34/34 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The view checks directory identity at request time. The file helper still rechecks permissions and containment on each operation.
 
+### Recheck workspace identity before enabling access
+
+- 2026-11-28 · partial S06/S08/S20/T06/T08/T10 · `feature/chatlocal-v1`, baseline `0b5d453`. The owner control rechecks the selected path and directory identity before resuming or broadening access. A failed check leaves the service Off and reports `WORKSPACE_UNAVAILABLE`. Off and Edit-to-Review take effect immediately. An earlier asynchronous check cannot override a later mode decision, committed workspace change, or shutdown.
+- The loopback regression first received 204 when escalating after a directory move. It now verifies escalation refusal and an existing bearer's `REMOTE_PAUSED` response, resume refusal when a replacement occupies the old path, and successful resume after the original directory returns. The focused test and `npm test` (34/34) passed on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Live filesystem changes after this check still rely on per-operation file validation.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

@@ -65,6 +65,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     return candidate?.id === selection.id ? candidate : undefined
   }
   let pause = new AbortController()
+  let modeRevision = 0
   const activeByGrant = new Map()
   const activeByClient = new Map()
   let activeRequests = 0
@@ -99,6 +100,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     return signal
   }
   function setMode(mode) {
+    modeRevision++
     if (mode === 'off' || (state.mode === 'edit' && mode === 'review')) {
       pause.abort()
       pause = new AbortController()
@@ -207,6 +209,20 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         }
         if (request.url === '/mode' && ['off', 'review', 'edit'].includes(input.mode) &&
             (input.mode === 'off' || (workspace && issuer))) {
+          const reducingAccess = state.remoteEnabled && state.mode === 'edit' && input.mode === 'review'
+          if (input.mode !== 'off' && !reducingAccess) {
+            const revision = ++modeRevision
+            const available = await resolveWorkspace({ path: workspace.canonicalPath, id: workspace.id })
+            // A newer mode decision, workspace change, or shutdown takes precedence.
+            if (modeRevision !== revision || response.destroyed) {
+              return json(response, 409, { error: 'CONTROL_REJECTED' })
+            }
+            if (!available) {
+              setMode('off')
+              store.activity.record('mode_' + input.mode, 'denied')
+              return json(response, 409, { error: 'WORKSPACE_UNAVAILABLE' })
+            }
+          }
           setMode(input.mode)
           store.activity.record('mode_' + input.mode, 'success')
           return response.writeHead(204).end()
