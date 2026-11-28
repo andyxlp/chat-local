@@ -441,6 +441,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S05/S06/S16/R06/R07/T05/T06/T26 · `feature/chatlocal-v1`, baseline `57fa2fe`. Shutdown closes client sockets, then waits for accepted HTTP handlers and native workspace operations before closing SQLite and releasing the daemon lease. Owner selections still awaiting filesystem validation are canceled on shutdown or disconnect. Token requests keep their admission slot until the provider handler settles.
 - The loopback regression starts an OAuth form upload, holds the provider callback after its socket closes, and verifies that a second daemon is denied the lease until the callback settles. The old implementation finished shutdown early. The native create drain regression also passed. `npm test` (50/50) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Hosted OAuth and native app shutdown remain unverified.
 
+### Verify OAuth recovery after a lost refresh response
+
+- 2026-11-28 · partial S05/S06/R07/T04/T05 · `feature/chatlocal-v1`, baseline `24975e8`. The synthetic loopback test drops the socket before the rotated credentials leave the server. After restart on the original URL, the fixture verifies the rotation persisted. Reusing the old refresh token returns `invalid_grant` and revokes the undelivered replacement access and refresh tokens.
+- A new pairing with explicit owner approval restored access on the same URL. The focused test, `npm test` (50/50), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The README describes the recovery. Actual ChatGPT retry and reauthorization behavior remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

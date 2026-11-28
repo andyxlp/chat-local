@@ -54,6 +54,8 @@ The alpha binds only to loopback. Keep it there until the security gates pass.
 
 ### OAuth state recovery
 
+If a refresh response is lost, the client may be left with a refresh token that ChatLocal already rotated. Reusing that token revokes the grant. Pair again and approve the new request locally to recover access on the same loopback URL.
+
 If startup reports that the OAuth database could not be verified, keep the original state directory for recovery. To start fresh while keeping the same loopback URL, create a separate directory with mode `0700`. Place the trusted client registration there as a mode `0600` file. Leave the old OAuth database and its sidecar files in the original directory.
 
 Start the alpha with the new state directory, the workspace you want to share, the registration in the new directory, and the original port. It starts Off. When you enable Review or Edit, pair again and approve the new request locally. The new state starts without the old grants, remembered workspace, or activity history. Keep using the new directory for future launches. A repaired old database can still hold its original grants.

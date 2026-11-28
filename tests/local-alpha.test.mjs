@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import childProcess, { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { createServer, request } from 'node:http'
+import { createServer, request, ServerResponse } from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -1375,6 +1375,40 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(service.mcpUrl.href, originalResource)
   const refreshAtOriginalResource = await token('refresh_token', { refresh_token: newCredentials.refresh_token })
   assert.equal(refreshAtOriginalResource.status, 200)
-  const recoveredAuthorization = 'Bearer ' + (await refreshAtOriginalResource.json()).access_token
+  const recoveredTokens = await refreshAtOriginalResource.json()
+  const recoveredAuthorization = 'Bearer ' + recoveredTokens.access_token
   assert.equal((await call('read_file', { path: 'sample.txt' }, recoveredAuthorization)).content[0].text, 'local fixture')
+
+  let discardedTokens
+  const endResponse = ServerResponse.prototype.end
+  const dropResponse = t.mock.method(ServerResponse.prototype, 'end', function (chunk, ...options) {
+    if (this.req.url === '/token' && this.statusCode === 200) {
+      discardedTokens = JSON.parse(chunk.toString())
+      return this.destroy()
+    }
+    return endResponse.call(this, chunk, ...options)
+  })
+  try {
+    await assert.rejects(token('refresh_token', { refresh_token: recoveredTokens.refresh_token }))
+  } finally {
+    dropResponse.mock.restore()
+  }
+  assert.ok(discardedTokens?.refresh_token && discardedTokens?.access_token)
+  assert.notEqual(discardedTokens.refresh_token, recoveredTokens.refresh_token)
+  const discardedAuthorization = 'Bearer ' + discardedTokens.access_token
+  await restartWithRedirects([replacementRedirect])
+  assert.equal((await call('read_file', { path: 'sample.txt' }, discardedAuthorization)).content[0].text, 'local fixture')
+  const replayAfterLoss = await token('refresh_token', { refresh_token: recoveredTokens.refresh_token })
+  assert.equal(replayAfterLoss.status, 400)
+  assert.equal((await replayAfterLoss.json()).error, 'invalid_grant')
+  assert.equal((await fetch(service.mcpUrl, { headers: { authorization: discardedAuthorization } })).status, 401)
+  const revokedRefresh = await token('refresh_token', { refresh_token: discardedTokens.refresh_token })
+  assert.equal(revokedRefresh.status, 400)
+  assert.equal((await revokedRefresh.json()).error, 'invalid_grant')
+  const reauthorized = await token('authorization_code', {
+    code: await issueFixtureCode(), code_verifier: verifier, redirect_uri: replacementRedirect,
+  })
+  assert.equal(reauthorized.status, 200)
+  const reauthorizedBearer = 'Bearer ' + (await reauthorized.json()).access_token
+  assert.equal((await call('read_file', { path: 'sample.txt' }, reauthorizedBearer)).content[0].text, 'local fixture')
 })
