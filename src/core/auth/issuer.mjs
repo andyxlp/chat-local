@@ -108,10 +108,34 @@ export function createIssuer(resource, registration, adapter) {
   provider.silent = true
   const tokenLifetime = 90 * 86400
   const pending = new Map()
+  const authorizationCodes = new WeakSet()
+  async function cancelPairing(entry) {
+    entry.status = 'canceled'
+    if (entry.grantId) await workspaceGrants.revokeByGrantId(entry.grantId)
+  }
+  async function persistApproval(entry, grant, response) {
+    const canComplete = () => entry.status === 'awaiting-browser' && entry.expiry > Date.now() && !response.destroyed
+    try {
+      if (!canComplete()) return
+      grant.exp = Math.floor(Date.now() / 1000) + tokenLifetime
+      await grant.save()
+      if (!canComplete()) return
+      await workspaceGrants.upsert(entry.grantId, {
+        ...entry.binding, grantId: entry.grantId, clientId: entry.context.clientId,
+        redirectDigest: entry.redirectDigest, expiresAt: grant.exp * 1000,
+      }, tokenLifetime)
+      if (canComplete()) entry.status = 'consumed'
+    } finally {
+      if (entry.status !== 'consumed') await cancelPairing(entry)
+    }
+  }
   provider.use(async (ctx, next) => {
     const resumeId = /^\/auth\/([a-zA-Z0-9_-]+)$/.exec(ctx.path)?.[1]
     const entry = pending.get(resumeId)
     if (entry?.status !== 'canceled') await next()
+    if (entry?.status === 'awaiting-browser' && authorizationCodes.has(ctx)) {
+      await persistApproval(entry, ctx.oidc.grant, ctx.res)
+    }
     if (entry?.status === 'canceled') {
       ctx.remove('Location')
       ctx.remove('Content-Length')
@@ -122,7 +146,9 @@ export function createIssuer(resource, registration, adapter) {
   })
   provider.on('authorization.success', (ctx, result) => {
     const entry = pending.get(ctx.oidc.entities.Interaction?.uid)
-    if (entry?.status === 'awaiting-browser' && result.code) entry.status = 'consumed'
+    if (entry?.status === 'awaiting-browser' && ctx.oidc.grant?.jti === entry.grantId && result.code) {
+      authorizationCodes.add(ctx)
+    }
   })
   const handle = provider.callback()
   const activePairing = id => {
@@ -141,8 +167,7 @@ export function createIssuer(resource, registration, adapter) {
       const revoke = []
       for (const entry of pending.values()) {
         if (!['pending', 'approved', 'finishing', 'awaiting-browser'].includes(entry.status)) continue
-        entry.status = 'canceled'
-        if (entry.grantId) revoke.push(workspaceGrants.revokeByGrantId(entry.grantId))
+        revoke.push(cancelPairing(entry))
       }
       await Promise.all(revoke)
     },
@@ -215,39 +240,33 @@ export function createIssuer(resource, registration, adapter) {
       const denied = entry.status === 'denied'
       entry.status = denied ? 'consumed' : 'finishing'
       if (denied) return provider.interactionFinished(request, response, { error: 'access_denied' })
-      const grant = new provider.Grant({ accountId: owner, clientId: details.params.client_id })
+      const grant = new provider.Grant({
+        accountId: owner, clientId: details.params.client_id,
+        expiresIn: Math.max(1, Math.ceil((entry.expiry - Date.now()) / 1000)),
+      })
       grant.addResourceScope(resource.href, scope)
       const canFinish = () => entry.status === 'finishing' && Date.now() < entry.expiry && !response.destroyed
-      let grantId
       let returnTo
       try {
-        grantId = await grant.save()
-        if (canFinish()) {
-          await workspaceGrants.upsert(grantId, {
-            ...entry.binding, grantId, clientId: details.params.client_id,
-            redirectDigest: fingerprintRedirect(details.params.redirect_uri),
-            expiresAt: Date.now() + tokenLifetime * 1000,
-          }, tokenLifetime)
-        }
+        entry.grantId = await grant.save()
         if (canFinish()) {
           returnTo = await provider.interactionResult(request, response, {
             login: { accountId: owner, remember: false },
-            consent: { grantId },
+            consent: { grantId: entry.grantId },
             chatlocal: true,
           })
         }
       } finally {
         if (!returnTo || !canFinish()) {
-          entry.status = 'canceled'
           returnTo = undefined
-          if (grantId) await workspaceGrants.revokeByGrantId(grantId)
+          await cancelPairing(entry)
           await details.destroy()
         }
       }
       if (response.destroyed) return
       if (!returnTo) return json(response, 410, { error: 'PAIRING_CLOSED' })
       entry.status = 'awaiting-browser'
-      entry.grantId = grantId
+      entry.redirectDigest = fingerprintRedirect(details.params.redirect_uri)
       return response.writeHead(303, { Location: returnTo, 'Content-Length': '0' }).end()
     },
   }

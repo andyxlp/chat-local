@@ -456,6 +456,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S03/S04/S06/S13/T03/T06 · `feature/chatlocal-v1`, baseline `3613edc`. A browser continuation remains pending until the OAuth provider issues its code. Pause and workspace changes close pending continuations and revoke their unfinished grants. Existing grants whose codes were already issued retain the normal Pause behavior.
 - The authenticated loopback fixture receives the continuation URL, pauses, then follows it. Previously it received an authorization redirect with a code. It now receives HTTP 410 with no redirect, and the prior grant list is unchanged. The same suite verifies refresh of an existing grant while paused. The focused test, `npm test` (50/50), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The new regression covers pausing before the continuation request. Hosted OAuth remains unverified.
 
+### Persist workspace grants at authorization code issuance
+
+- 2026-11-28 · partial S03/S04/S05/S06/T03/T04/T05 · `feature/chatlocal-v1`, baseline `4fa8a8c`. The initial browser handoff saves a short-lived provider grant for the remaining pairing window. ChatLocal persists the workspace grant only after the provider has generated a code for the matching approval and before releasing the browser response. The completed grant keeps the configured lifetime. An abandoned handoff can expire without leaving an active workspace grant.
+- The loopback regression previously found an active workspace grant immediately after the first browser redirect. It now verifies that both paused and expired handoffs leave the previous grant list intact and yield no code. The same test exchanges a completed code and exercises durable refresh, revocation, and grant ceilings. `npm test` (50/50) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Abrupt process loss during code delivery and hosted OAuth remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
