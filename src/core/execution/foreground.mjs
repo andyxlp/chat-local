@@ -1,11 +1,19 @@
-const outputLimit = 256 * 1024
+export const commandOutputLimit = 256 * 1024
 
 export function runForegroundCommand(workspace, { command, timeoutMs }, signal) {
+  return runCommand(workspace, command, timeoutMs, 600_000, signal)
+}
+
+export function runBackgroundCommand(workspace, { command, timeoutMs }, signal, onOutput) {
+  return runCommand(workspace, command, timeoutMs, 3_600_000, signal, onOutput)
+}
+
+function runCommand(workspace, command, timeoutMs, maxTimeout, signal, onOutput) {
   signal?.throwIfAborted()
   if (typeof command !== 'string' || !command.trim() || !command.isWellFormed() ||
       command.includes('\0') || Buffer.byteLength(command) > 8192 ||
-      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
-    throw new TypeError('Invalid foreground command')
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeout) {
+    throw new TypeError('Invalid command')
   }
   return new Promise((resolve, reject) => {
     const child = workspace.spawnCommand(command)
@@ -16,11 +24,15 @@ export function runForegroundCommand(workspace, { command, timeoutMs }, signal) 
     let termination = 'exited'
     let drainTimer
     let childError
-    const retain = (target, text) => {
+    const retain = (stream, target, text) => {
       const bytes = Buffer.from(text, 'utf8')
-      let count = Math.min(bytes.length, outputLimit - retained)
+      let count = Math.min(bytes.length, commandOutputLimit - retained)
       while (count > 0 && (bytes[count] & 0xc0) === 0x80) count--
-      if (count) target.push(bytes.subarray(0, count))
+      if (count) {
+        const chunk = bytes.subarray(0, count)
+        if (onOutput) onOutput(stream, chunk)
+        else target.push(chunk)
+      }
       retained += count
       truncated ||= count !== bytes.length
     }
@@ -33,8 +45,8 @@ export function runForegroundCommand(workspace, { command, timeoutMs }, signal) 
     const deadline = setTimeout(() => stop('timeout'), timeoutMs)
     signal?.addEventListener('abort', cancel, { once: true })
     child.stdin.on('error', () => {})
-    child.stdout.setEncoding('utf8').on('data', text => retain(stdout, text))
-    child.stderr.setEncoding('utf8').on('data', text => retain(stderr, text))
+    child.stdout.setEncoding('utf8').on('data', text => retain('stdout', stdout, text))
+    child.stderr.setEncoding('utf8').on('data', text => retain('stderr', stderr, text))
     child.once('error', error => { childError = error })
     child.once('exit', () => {
       // A detached process can keep an inherited output pipe open after the group exits.

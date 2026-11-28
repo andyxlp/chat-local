@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, realpath, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { runForegroundCommand } from '../src/core/execution/foreground.mjs'
+import { createJobRegistry } from '../src/core/execution/jobs.mjs'
 import { openWorkspace } from '../src/core/files/workspace.mjs'
 
 async function fixture(t) {
@@ -32,6 +33,37 @@ test('native foreground command starts in the pinned workspace with a clean envi
   assert.notEqual(refused.exitCode, 0)
   assert.deepEqual(await readdir(root), [])
   assert.deepEqual(await readdir(join(directory, 'detached')), [])
+})
+
+test('native background job exposes incremental output before completion', { timeout: 5000 }, async t => {
+  const { root, workspace } = await fixture(t)
+  const jobs = createJobRegistry()
+  const binding = { clientId: 'fixture-client', grantId: 'fixture-grant', workspaceId: workspace.id,
+    expiresAt: Date.now() + 4000 }
+  const { job } = jobs.start(binding, workspace, {
+    command: 'printf first; while [ ! -f release ]; do /bin/sleep 0.05; done; printf second >&2', timeoutMs: 3500,
+  }, () => true)
+  try {
+    const waitFor = async predicate => {
+      const deadline = performance.now() + 1500
+      let status
+      do {
+        status = jobs.status(binding, job.id)
+        if (predicate(status)) return status
+        await delay(10)
+      } while (performance.now() < deadline)
+      throw new Error('Native background job did not reach the expected state')
+    }
+    const running = await waitFor(status => status.output.length > 0)
+    assert.equal(running.state, 'running')
+    assert.deepEqual(running.output, [{ stream: 'stdout', text: 'first' }])
+    await writeFile(join(root, 'release'), '')
+    const completed = await waitFor(status => status.state === 'completed')
+    assert.equal(completed.exitCode, 0)
+    assert.deepEqual(jobs.status(binding, job.id, running.next_cursor).output, [{ stream: 'stderr', text: 'second' }])
+  } finally {
+    await jobs.stopAll()
+  }
 })
 
 test('foreground output is bounded and unfinished in-group children are stopped', async t => {
