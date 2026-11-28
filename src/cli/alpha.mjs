@@ -62,6 +62,20 @@ try {
 }
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
 const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace [ABSOLUTE_PATH|--clear], approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
+let stopping = false
+function stop(exitCode) {
+  if (stopping) return
+  stopping = true
+  process.exitCode = exitCode
+  input.close()
+  // Pause immediately, even if the console is awaiting a control response.
+  void service.close().catch(() => {})
+}
+const interrupt = () => stop(130)
+const terminate = () => stop(143)
+process.on('SIGINT', interrupt)
+process.on('SIGTERM', terminate)
+input.on('SIGINT', interrupt)
 
 async function control(path, payload) {
   const result = await requestControl(join(state, 'control.sock'), service.controlAuthorization, path, payload)
@@ -72,6 +86,7 @@ console.log(`Loopback MCP URL: ${service.mcpUrl.href}`)
 console.log(commands)
 try {
   for await (const line of input) {
+    if (stopping) break
     const [command, first, second] = line.trim().split(/\s+/)
     if (command === 'quit') break
     try {
@@ -91,10 +106,15 @@ try {
       else if (command === 'revoke') console.log(await control('/revoke', { grantId: first }))
       else console.log(commands)
     } catch {
-      console.error('Local control unavailable')
+      if (!stopping) console.error('Local control unavailable')
     }
   }
 } finally {
   input.close()
-  await service.close()
+  try {
+    await service.close()
+  } finally {
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', terminate)
+  }
 }

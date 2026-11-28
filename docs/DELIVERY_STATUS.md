@@ -431,6 +431,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S05/S10/R07/R08/T05/T17/T22 · `feature/chatlocal-v1`, baseline `18f425d`. The private SQLite connection for grants, workspace selection, and staging records requests `synchronous=EXTRA` and `fullfsync=ON`, and verifies both settings. Routine audit events use a separate connection to the same database with their previous sync policy. [SQLite durability settings](https://www.sqlite.org/pragma.html#pragma_synchronous)
 - The connection regression observed `FULL` with `fullfsync` off before the change and now verifies the settings for both connections. `npm test` (46/46), including the process-kill recovery tests, and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). A disposable SDK smoke sample of 30 authenticated 256 KiB creates measured 40.2 ms median and 50.0 ms p95 from MCP request to response. The sample is local and does not establish physical power-loss behavior.
 
+### Route CLI stop signals through daemon shutdown
+
+- 2026-11-28 · partial F20/S06/R06/T06/T26 · `feature/chatlocal-v1`, baseline `33fe979`. The alpha CLI now routes Ctrl-C, SIGINT, and SIGTERM through daemon shutdown. It pauses immediately and waits for the existing listener and workspace cleanup before exiting. Exit status remains 130 for interruption and 143 for termination.
+- The subprocess regression previously saw direct signal termination. It now verifies graceful exit status, removal of the owner socket, and immediate restart on the original port for both signals. A separate pseudo-terminal smoke test sent a real Ctrl-C input byte and verified exit 130 and both listeners released. `npm test` (49/49) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Native app and tunnel shutdown remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

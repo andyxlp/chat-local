@@ -102,6 +102,44 @@ test('alpha preserves its state and listening port after an interrupted process'
   }
 })
 
+test('CLI stop signals drain the daemon and release its listeners', { timeout: 10000 }, async t => {
+  for (const [signal, exitCode] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    await t.test(signal, async t => {
+      const directory = await mkdtemp('/tmp/chatlocal-cli-stop-')
+      const state = join(directory, 'state')
+      const workspace = join(directory, 'workspace')
+      const config = join(state, 'client.json')
+      await mkdir(state, { mode: 0o700 })
+      await mkdir(workspace)
+      await writeFile(config, JSON.stringify({
+        client_id: 'stop-fixture', redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none',
+      }), { mode: 0o600 })
+      const reserved = await startLocalAlpha(state)
+      const port = Number(reserved.mcpUrl.port)
+      await reserved.close()
+      const child = spawn(process.execPath, [entry, state, workspace, config, String(port)],
+        { stdio: ['pipe', 'pipe', 'inherit'] })
+      const exited = once(child, 'exit')
+      t.after(async () => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        await exited
+        await rm(directory, { recursive: true, force: true })
+      })
+      const [output] = await Promise.race([
+        once(child.stdout, 'data'),
+        exited.then(() => { throw new Error('CLI exited before listening') }),
+      ])
+      assert.match(output.toString(), /Loopback MCP URL/)
+      assert.equal((await fetch(reserved.mcpUrl)).status, 401)
+      assert.equal(child.kill(signal), true)
+      assert.deepEqual(await exited, [exitCode, null])
+      await assert.rejects(lstat(join(state, 'control.sock')), { code: 'ENOENT' })
+      const restarted = await startLocalAlpha(state, { workspace, port })
+      await restarted.close()
+    })
+  }
+})
+
 test('alpha refuses to replace a non-socket at the reserved control path', async t => {
   const state = await mkdtemp('/tmp/chatlocal-control-')
   t.after(() => rm(state, { recursive: true, force: true }))
