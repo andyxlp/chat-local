@@ -903,15 +903,18 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   await mkdir(join(workspace, 'search-fixture', 'z-large'), { recursive: true })
   await writeFile(join(workspace, 'search-fixture', 'a-matches.txt'), 'page match one\npage match two\n')
   for (let start = 0; start < 1024; start += 32) {
-    await Promise.all(Array.from({ length: 32 }, (_, index) =>
-      mkdir(join(workspace, 'search-fixture', 'z-large', String(start + index)))))
+    await Promise.all(Array.from({ length: 32 }, (_, index) => {
+      const entry = start + index
+      const name = join(workspace, 'search-fixture', 'z-large', String(entry).padStart(4, '0'))
+      return entry < 8 ? writeFile(name, 'page match in the bounded listing') : mkdir(name)
+    }))
   }
   const largeListing = { path: 'search-fixture/z-large', limit: 2 }
   const firstListing = (await call('list_directory', largeListing)).structuredContent
   assert.equal(firstListing.truncated, true)
   assert.equal(firstListing.next_offset, 2)
   assert.equal(firstListing.entries.length, 2)
-  assert.ok(firstListing.entries.every(entry => entry.type === 'directory' && /^\d+$/.test(entry.name)))
+  assert.ok(firstListing.entries.every(entry => entry.type === 'file' && /^\d+$/.test(entry.name)))
   const nextListing = (await call('list_directory', { ...largeListing, offset: firstListing.next_offset })).structuredContent
   assert.equal(nextListing.truncated, true)
   assert.equal(nextListing.next_offset, 4)
@@ -929,8 +932,12 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const secondPage = (await call('search_files', { ...searchPage, offset: firstPage.next_offset })).structuredContent
   assert.deepEqual(secondPage, {
     entries: [{ path: 'search-fixture/a-matches.txt', line: 2, text: 'page match two' }],
-    next_offset: null, truncated: true,
+    next_offset: 2, truncated: true,
   })
+  const thirdPage = (await call('search_files', { ...searchPage, offset: secondPage.next_offset })).structuredContent
+  assert.equal(thirdPage.truncated, true)
+  assert.equal(thirdPage.next_offset, 3)
+  assert.match(thirdPage.entries[0].path, /^search-fixture\/z-large\/000[0-7]$/)
   const { client } = await connectHarness({ url: service.mcpUrl, authorization: 'Bearer ' + tokens.access_token })
   try {
     assert.equal(client.getInstructions(), initialized.instructions)

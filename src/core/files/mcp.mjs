@@ -84,26 +84,24 @@ async function search(workspace, args, signal) {
   const matches = []
   let scanned = 0
   let files = 0
-  let truncated = false
+  let limitReached = false
+  let incompleteListing = false
   async function walk(name, entry, depth) {
     signal.throwIfAborted()
     if (++scanned > 512 || depth > 20) {
-      truncated = true
+      limitReached = true
       return
     }
     if (!entry || entry.type === 'directory') {
       const listing = await workspace.list(name, signal)
-      if (listing.truncated) {
-        truncated = true
-        return
-      }
+      incompleteListing ||= listing.truncated
       for (const child of listing.entries) {
         await walk(name ? name + '/' + child.name : child.name, child, depth + 1)
-        if (truncated || matches.length === wanted) break
+        if (limitReached || matches.length === wanted) break
       }
     } else if (entry.size <= byteLimit) {
       if (++files > 128) {
-        truncated = true
+        limitReached = true
         return
       }
       let content
@@ -126,9 +124,9 @@ async function search(workspace, args, signal) {
   } catch (error) {
     signal.throwIfAborted()
     if (!(error instanceof WorkspaceLimit)) throw error
-    truncated = true
+    limitReached = true
   }
-  return { ...page(matches, args), truncated: truncated || matches.length === matchCap }
+  return { ...page(matches, args), truncated: incompleteListing || limitReached || matches.length === matchCap }
 }
 
 async function write(workspace, args, signal, expiresAt, prepared) {
