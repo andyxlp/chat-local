@@ -30,7 +30,7 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 | Specification/handoff | COMPLETE (documentation only) | README, AGENTS, linked docs and reference snapshot |
 | 0 Discovery/baseline | PASS (G0, synthetic scope) | See evidence below |
 | 1 Secure foundation | PASS (G1, enabled standard loopback controls) | Independent preliminary verdicts below. Ordinary file publication and in-place replacement remain gated and open for release. |
-| 2 Execution/parity | NOT STARTED | — |
+| 2 Execution/parity | IN PROGRESS | Request-bound approval queue implemented and unit-tested. Daemon endpoints and worker pending. |
 | 3 Connectivity | NOT STARTED | — |
 | 4 Desktop | NOT STARTED | — |
 | 5 Interop/enhancements | NOT STARTED | — |
@@ -581,6 +581,13 @@ The two OAuth regressions first observed acceptance of remote key metadata and r
 | S01, S18, S19 / T01, T16 | [Pinned lockfile](../package-lock.json) and [CLI lifecycle tests](../tests/alpha-cli.test.mjs) cover local dependency selection and process recovery. | Tunnel ownership/TLS, production packaging, installer/update provenance and independent sign-off. |
 
 Remaining release evidence includes commit-time containment, replacement and nested creation, physical power-loss recovery, egress capture, cancellation during long-lived streaming, complete file-tool parity, and independent release sign-off. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
+
+## Phase 2 evidence
+
+### C0 request-bound command approvals
+
+- 2026-11-29 · partial S13/S16/F28/T11 · baseline `f97060b`. The in-memory queue binds a random request ID to the client, grant, workspace, policy revision, and SHA-256 of the exact command, effective working directory, tool and timeout. Consume checks the binding and changes the state synchronously once. Requests last up to three minutes, capped by grant expiry. A monotonic deadline also expires the request if the system clock moves backward.
+- The owner-facing queue returns the full pending action. The client-facing methods return only the request ID, state, and expiry. Tests cover changed inputs, cross-client and cross-workspace access, replay, denial, expiry, revocation, invalid display characters and capacity of 64 total records and eight per client in one process. Restart discards the queue. `node --test tests/command-approvals.test.mjs` passed 3/3. `npm test` (61/61) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The queue has no daemon endpoints or worker yet. Command and job capabilities remain unavailable in the running alpha.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.
