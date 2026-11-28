@@ -186,7 +186,10 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
     register('get_current_project', {
       description: 'Return the opaque identifier for the approved current workspace.',
       inputSchema: inputSchemas.get_current_project, annotations: { readOnlyHint: true },
-    }, 'read', () => result({ workspaceId: workspace.id }))
+    }, 'read', async (_args, signal) => {
+      await workspace.info('.', signal)
+      return result({ workspaceId: workspace.id })
+    })
     register('read_file', {
       description: 'Read a bounded UTF-8 or BOM-marked UTF-16 file with optional line or byte range.',
       inputSchema: inputSchemas.read_file, annotations: { readOnlyHint: true },

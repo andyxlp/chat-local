@@ -526,6 +526,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F18/P03 · `feature/chatlocal-v1`, baseline `9c3e633`. The private workspace status route checks whether the owner changed the selection while directory validation was pending. A superseded request returns `409 CONTROL_REJECTED` without a stale path or availability result.
 - The authenticated regression first returned 200 with the old selection after the owner cleared it. The test now checks that both a pending selection and a pending status request return 409, that a fresh status shows no selected workspace, and that the clear survives a restart. `npm test` (51/51) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Native status UI remains pending.
 
+### Verify the directory before reporting the current project
+
+- 2026-11-28 · partial F17/S08/T08 · `feature/chatlocal-v1`, baseline `926b01a`. `get_current_project` checks the approved directory through the existing native metadata path before returning its opaque identifier. An unavailable root returns `FILE_UNAVAILABLE`.
+- The authorized loopback fixture previously returned the workspace ID after the directory was moved. It now checks a missing root, a replacement directory, and a symlink back to the original. It also verifies that restoring the original directory and resuming Review restores the same ID. `npm test` (51/51) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1).
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
