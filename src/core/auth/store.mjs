@@ -24,10 +24,27 @@ function validateWorkspaceGrant(grant, id, familyId) {
 
 export function openOAuthStore(path, onGrantRevoked = () => {}) {
   let db
+  let activityDb
   try {
     db = openPrivateDatabase(path, 2000)
-    return initializeStore(db, onGrantRevoked)
+    const store = initializeStore(db, onGrantRevoked)
+    // Keep routine activity writes on their existing sync policy.
+    activityDb = openPrivateDatabase(path, 2000)
+    activityDb.exec('PRAGMA secure_delete = ON; PRAGMA synchronous = FULL;')
+    const activity = openActivity(activityDb)
+    return {
+      ...store,
+      activity,
+      close() {
+        try {
+          activityDb.close()
+        } finally {
+          db.close()
+        }
+      },
+    }
   } catch (error) {
+    activityDb?.close()
     db?.close()
     throw new OAuthStateUnavailable('OAuth state database could not be opened or verified', { cause: error })
   }
@@ -39,7 +56,8 @@ function initializeStore(db, onGrantRevoked) {
   }
   db.exec(`
     PRAGMA secure_delete = ON;
-    PRAGMA synchronous = FULL;
+    PRAGMA synchronous = EXTRA;
+    PRAGMA fullfsync = ON;
     CREATE TABLE IF NOT EXISTS oauth_records (
       model TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
       expires INTEGER NOT NULL, consumed INTEGER, grant_id TEXT, uid TEXT, user_code TEXT,
@@ -52,6 +70,10 @@ function initializeStore(db, onGrantRevoked) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS staged_writes (name TEXT PRIMARY KEY, inode TEXT NOT NULL) STRICT;
   `)
+  if (db.prepare('PRAGMA synchronous').get()?.synchronous !== 3 ||
+      db.prepare('PRAGMA fullfsync').get()?.fullfsync !== 1) {
+    throw new Error('OAuth database durability settings are unavailable')
+  }
   const invalidPayload = db.prepare(`
     SELECT 1 FROM oauth_records
     WHERE CASE WHEN json_valid(payload) THEN json_type(payload) <> 'object' ELSE 1 END
@@ -74,7 +96,6 @@ function initializeStore(db, onGrantRevoked) {
   }
   const bindings = `${select} WHERE model = 'WorkspaceGrant'`
   for (const row of db.prepare(bindings).iterate()) decode(row, 'WorkspaceGrant')
-  const activity = openActivity(db)
   const markStage = db.prepare(`
     INSERT INTO staged_writes (name, inode) SELECT ?, ? WHERE (SELECT count(*) FROM staged_writes) < 64
   `)
@@ -153,7 +174,6 @@ function initializeStore(db, onGrantRevoked) {
 
   return {
     Adapter,
-    activity,
     stagingJournal: {
       add(name, inode) {
         if (markStage.run(name, inode).changes !== 1) throw new Error('Staging recovery journal is full')
@@ -164,6 +184,5 @@ function initializeStore(db, onGrantRevoked) {
     workspaceSelection: () => selectedWorkspace.get(),
     rememberWorkspace: workspace => workspace ? saveWorkspace.run(workspace.canonicalPath, workspace.id) : clearWorkspace.run(),
     listGrants: () => listBindings.all(now()).map(row => decode(row, 'WorkspaceGrant')),
-    close: () => db.close(),
   }
 }

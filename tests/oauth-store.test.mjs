@@ -5,6 +5,29 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { openOAuthStore, OAuthStateUnavailable } from '../src/core/auth/store.mjs'
 
+test('OAuth and staging records use the macOS durability settings', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-durable-state-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const exec = DatabaseSync.prototype.exec
+  const settings = {}
+  t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+    const result = exec.call(this, sql)
+    const table = /CREATE TABLE IF NOT EXISTS (staged_writes|activity)\b/.exec(sql)?.[1]
+    if (table) {
+      settings[table] = {
+        synchronous: this.prepare('PRAGMA synchronous').get().synchronous,
+        fullfsync: this.prepare('PRAGMA fullfsync').get().fullfsync,
+      }
+    }
+    return result
+  })
+  openOAuthStore(join(directory, 'oauth.sqlite')).close()
+  assert.deepEqual(settings, {
+    staged_writes: { synchronous: 3, fullfsync: 1 },
+    activity: { synchronous: 2, fullfsync: 0 },
+  })
+})
+
 test('OAuth adapter persists atomic consumption and family revocation across restart', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-oauth-')
   t.after(() => rm(directory, { force: true, recursive: true }))

@@ -426,6 +426,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S10/R08/T17/T22 · `feature/chatlocal-v1`, baseline `669fff2`. After exclusive publication the macOS helper syncs the workspace and staging directories, then requests `F_FULLFSYNC` on the created file. An unconfirmed flush returns `OUTCOME_UNKNOWN` and keeps the published bytes. [Apple fsync documentation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/fsync.2)
 - The regression lets the real helper publish a fixture and injects the flush-failure exit status. The previous dispatcher returned a generic error. It now reports an unknown outcome and leaves the expected bytes. `npm test` (45/45) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). A disposable local sample of 30 direct 256 KiB creates measured about 6.6 ms p50 and 9.0 ms p95. The sample excludes HTTP and OAuth journal overhead. Physical power loss and other filesystems remain unverified.
 
+### Strengthen SQLite durability for grants and staged writes
+
+- 2026-11-28 · partial S05/S10/R07/R08/T05/T17/T22 · `feature/chatlocal-v1`, baseline `18f425d`. The private SQLite connection for grants, workspace selection, and staging records requests `synchronous=EXTRA` and `fullfsync=ON`, and verifies both settings. Routine audit events use a separate connection to the same database with their previous sync policy. [SQLite durability settings](https://www.sqlite.org/pragma.html#pragma_synchronous)
+- The connection regression observed `FULL` with `fullfsync` off before the change and now verifies the settings for both connections. `npm test` (46/46), including the process-kill recovery tests, and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). A disposable SDK smoke sample of 30 authenticated 256 KiB creates measured 40.2 ms median and 50.0 ms p95 from MCP request to response. The sample is local and does not establish physical power-loss behavior.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
