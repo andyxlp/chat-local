@@ -189,7 +189,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       description: 'Read a bounded UTF-8 or BOM-marked UTF-16 file with optional line or byte range.',
       inputSchema: inputSchemas.read_file, annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => {
-      const file = decodeWorkspaceText(await workspace.read(args.path, signal))
+      const file = decodeWorkspaceText(await workspace.read(args.path, signal, { legacyPath: true }))
       const content = selectRange(file, args)
       if (Buffer.byteLength(content) > byteLimit) return failure('LIMIT_EXCEEDED')
       return { content: [{ type: 'text', text: content }], structuredContent: file.metadata }
@@ -208,7 +208,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
         signal.throwIfAborted()
         let file
         try {
-          const { content, metadata } = decodeWorkspaceText(await workspace.read(path, signal))
+          const { content, metadata } = decodeWorkspaceText(await workspace.read(path, signal, { legacyPath: true }))
           file = { content, ...metadata }
         } catch (error) {
           signal.throwIfAborted()

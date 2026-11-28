@@ -182,7 +182,11 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
       if (!entry || (includeHash && !entry.sha256)) throw new Error('File unavailable')
       return entry
     },
-    async read(name, signal) {
+    async read(name, signal, { legacyPath = false } = {}) {
+      if (legacyPath) {
+        if (name.startsWith(root + '/')) name = name.slice(root.length + 1)
+        else if (name.startsWith('./')) name = name.slice(2)
+      }
       return (await run('read', name, '', signal)).output
     },
     async create(name, content, signal, commitExpiresAt) {

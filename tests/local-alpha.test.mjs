@@ -735,6 +735,19 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(tokenEndpoint.status, 400)
   await tokenEndpoint.body.cancel()
   assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
+  const canonicalRoot = await realpath(workspace)
+  const canonicalSample = join(canonicalRoot, 'sample.txt')
+  for (const path of [canonicalSample, './sample.txt']) {
+    const result = await call('read_file', { path })
+    assert.equal(result.content[0].text, 'local fixture')
+    assert.equal(JSON.stringify(result).includes(canonicalRoot), false)
+  }
+  const legacyBatch = (await call('read_files', { paths: [
+    canonicalSample, canonicalRoot + '-sibling/sample.txt', canonicalRoot + '/notes/../sample.txt',
+    join(canonicalRoot, '.env'), join(canonicalRoot, 'link.txt'),
+  ] })).structuredContent.files
+  assert.equal(legacyBatch[0].content, 'local fixture')
+  assert.deepEqual(legacyBatch.slice(1), Array.from({ length: 4 }, () => ({ code: 'FILE_UNAVAILABLE' })))
   const rootListing = (await call('list_directory', {})).structuredContent
   assert.deepEqual(rootListing.entries.map(entry => entry.name), ['notes', 'sample.txt'])
   assert.equal(rootListing.truncated, false)
