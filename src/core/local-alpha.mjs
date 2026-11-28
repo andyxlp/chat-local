@@ -58,12 +58,13 @@ export function startSyntheticLocalAlpha(stateDirectory, options) {
   return startAlpha(stateDirectory, options, true)
 }
 
-async function startAlpha(stateDirectory, { client, workspace: workspacePath, port = 0 } = {}, synthetic) {
-  const directory = await lstat(stateDirectory, { bigint: true })
+async function startAlpha(statePath, { client, workspace: workspacePath, port = 0 } = {}, synthetic) {
+  const directory = await lstat(statePath, { bigint: true })
   if (!directory.isDirectory() || directory.uid !== BigInt(process.getuid()) || (directory.mode & 0o777n) !== 0o700n) {
     throw new Error('State directory must be owned by the current user with mode 0700')
   }
-  const stateArgs = await assertPrivateState(stateDirectory, directory)
+  const stateArgs = await assertPrivateState(statePath, directory)
+  const [stateDirectory] = stateArgs
   const controlAuthorization = 'Bearer ' + randomBytes(32).toString('hex')
   const controlCredential = Buffer.from(controlAuthorization)
   let workspace
@@ -445,6 +446,7 @@ async function startAlpha(stateDirectory, { client, workspace: workspacePath, po
   let closing
   return {
     controlAuthorization,
+    controlSocketPath: socketPath,
     mcpUrl: resource,
     close() {
       closing ??= (async () => {

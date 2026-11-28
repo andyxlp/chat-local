@@ -1,6 +1,6 @@
-import { open, realpath } from 'node:fs/promises'
+import { lstat, open, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { requestControl } from './control.mjs'
 import { OAuthStateUnavailable } from '../core/auth/store.mjs'
@@ -15,11 +15,13 @@ if (!state || !workspace || !clientPath || !/^\d{1,5}$/.test(portArg) ||
   process.exit(2)
 }
 
-async function readClient() {
-  if (await realpath(dirname(clientPath)) !== await realpath(state)) {
+async function readClient(stateDirectory) {
+  const registrationDirectory = await realpath(dirname(clientPath))
+  if (registrationDirectory !== stateDirectory) {
     throw new Error('Client registration must be inside the private state directory')
   }
-  const file = await open(clientPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  const file = await open(join(registrationDirectory, basename(clientPath)),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const info = await file.stat({ bigint: true })
     if (!info.isFile() || info.uid !== BigInt(process.getuid()) || info.nlink !== 1n ||
@@ -46,9 +48,11 @@ async function readClient() {
 
 let service
 try {
-  service = await startLocalAlpha(state, {
+  if (!(await lstat(state)).isDirectory()) throw new Error('State path must name a directory')
+  const stateDirectory = await realpath(state)
+  service = await startLocalAlpha(stateDirectory, {
     workspace: workspace === '--remembered-workspace' ? undefined : workspace,
-    client: await readClient(), port: Number(portArg),
+    client: await readClient(stateDirectory), port: Number(portArg),
   })
 } catch (error) {
   if (error.code === 'EADDRINUSE') {
@@ -78,7 +82,7 @@ process.on('SIGTERM', terminate)
 input.on('SIGINT', interrupt)
 
 async function control(path, payload) {
-  const result = await requestControl(join(state, 'control.sock'), service.controlAuthorization, path, payload)
+  const result = await requestControl(service.controlSocketPath, service.controlAuthorization, path, payload)
   return result.body || 'OK'
 }
 

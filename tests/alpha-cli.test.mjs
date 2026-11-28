@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { lstat, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -169,6 +169,40 @@ test('alpha refuses a state directory with extended permissions before creating 
   }
   const service = await startLocalAlpha(state)
   await service.close()
+})
+
+test('alpha refuses untrusted state parents and uses its canonical control socket', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-state-parent-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const parent = join(directory, 'parent')
+  const state = join(parent, 'state')
+  await mkdir(parent)
+  await mkdir(state, { mode: 0o700 })
+  async function rejectState() {
+    await assert.rejects(async () => {
+      const service = await startLocalAlpha(state)
+      await service.close()
+    }, /State directory must be owner-only/)
+    await assert.rejects(lstat(join(state, 'control-lease.sqlite')), { code: 'ENOENT' })
+    await assert.rejects(lstat(join(state, 'oauth.sqlite')), { code: 'ENOENT' })
+  }
+
+  await chmod(parent, 0o777)
+  await rejectState()
+  await chmod(parent, 0o755)
+  await run('/bin/chmod', ['+a', 'everyone deny delete', parent])
+  try {
+    await rejectState()
+  } finally {
+    await run('/bin/chmod', ['-a', 'everyone deny delete', parent])
+  }
+  const service = await startLocalAlpha(state)
+  try {
+    assert.equal(service.controlSocketPath, join(await realpath(state), 'control.sock'))
+    assert.equal((await requestControl(service.controlSocketPath, service.controlAuthorization, '/status')).status, 200)
+  } finally {
+    await service.close()
+  }
 })
 
 test('alpha reclaims only recorded staging files when it restarts', async t => {

@@ -26,7 +26,7 @@ export async function assertPrivateState(path, identity) {
   const stateArgs = [canonical, String(identity.dev), String(identity.ino)]
   await runHelper(helper, ['check-state', ...stateArgs], {
     timeout: 3000, env: {},
-  }).catch(() => { throw new Error('State directory must be owner-only with mode 0700 and no extended ACL') })
+  }).catch(() => { throw new Error('State directory must be owner-only with mode 0700, no extended ACL, and trusted ancestors') })
   return stateArgs
 }
 

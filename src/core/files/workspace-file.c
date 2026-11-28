@@ -27,14 +27,41 @@ static int same_root(int fd, const char *path, const struct stat *approved) {
     return match;
 }
 
-static int same_private_state(int fd, const char *path, const struct stat *approved) {
-    struct stat current;
-    if (fstat(fd, &current) || current.st_uid != getuid() ||
-        (current.st_mode & 0777) != 0700 || !same_root(fd, path, approved)) return 0;
+static int no_extended_acl(int fd) {
     acl_t acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
     if (!acl) return errno == ENOENT;
     acl_free(acl);
     return 0;
+}
+
+static int same_private_state(int fd, const char *path, const struct stat *approved) {
+    struct stat current;
+    return !fstat(fd, &current) && current.st_uid == getuid() &&
+        (current.st_mode & 0777) == 0700 && same_root(fd, path, approved) && no_extended_acl(fd);
+}
+
+static int trusted_state_ancestors(const char *path) {
+    if (path[0] != '/') return 0;
+    char *prefix = strdup(path);
+    if (!prefix) return 0;
+    int trusted = 1;
+    for (char *separator = strchr(prefix + 1, '/'); separator; separator = strchr(separator + 1, '/')) {
+        *separator = '\0';
+        int fd = open(prefix, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+        *separator = '/';
+        if (fd < 0) {
+            trusted = 0;
+            break;
+        }
+        struct stat entry;
+        // A sticky parent protects trusted-owned children in a shared temporary directory.
+        trusted = !fstat(fd, &entry) && (entry.st_uid == 0 || entry.st_uid == getuid()) &&
+            (!(entry.st_mode & (S_IWGRP | S_IWOTH)) || (entry.st_mode & S_ISVTX)) && no_extended_acl(fd);
+        close(fd);
+        if (!trusted) break;
+    }
+    free(prefix);
+    return trusted;
 }
 
 static struct stat directory_identity(const char *device, const char *inode) {
@@ -225,6 +252,7 @@ int main(int argc, char **argv) {
         return stage < 0 ? 1 : discard_staged_file(stage, argv[5], approved.st_dev, argv[6]);
     }
     if (argc == 5 && !strcmp(argv[1], "check-state")) {
+        if (!trusted_state_ancestors(argv[2])) return 1;
         struct stat approved = directory_identity(argv[3], argv[4]);
         int state = open_private_state(argv[2], &approved);
         if (state < 0) return 1;
