@@ -331,6 +331,55 @@ test('the standard local alpha permits edit previews and refuses file publicatio
   }
 })
 
+test('synthetic publication stays bound to the original fixture after a workspace switch', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-fixture-publication-')
+  let service
+  t.after(async () => {
+    await service?.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const state = join(directory, 'state')
+  const workspace = join(directory, 'workspace')
+  const alternate = join(directory, 'alternate')
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(workspace)
+  await mkdir(alternate)
+  await writeFile(join(alternate, 'sample.txt'), 'alternate synthetic fixture')
+  const clientId = 'fixture-switch'
+  service = await startSyntheticLocalAlpha(state, {
+    workspace, client: { client_id: clientId, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' },
+  })
+  const post = (path, payload) => control(join(state, 'control.sock'), path, {
+    method: 'POST', headers: { authorization: service.controlAuthorization }, body: JSON.stringify(payload),
+  })
+  const callWithFreshEditGrant = async verify => {
+    assert.equal((await post('/mode', { mode: 'edit' })).status, 204)
+    const authorization = await pairSyntheticClient({
+      mcpUrl: service.mcpUrl, clientId,
+      decide: async pairing => (await post('/approve', pairing)).status === 204,
+    })
+    const { client } = await connectHarness({ url: service.mcpUrl, authorization })
+    try {
+      await verify((name, args) => client.callTool({ name, arguments: args }))
+    } finally {
+      await client.close()
+    }
+  }
+  const write = { path: 'example.txt', content: 'fixture output' }
+  await callWithFreshEditGrant(async call => {
+    assert.equal((await call('write_file', write)).isError, undefined)
+  })
+  assert.equal((await post('/workspace', { path: alternate })).status, 204)
+  await callWithFreshEditGrant(async call => {
+    assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'alternate synthetic fixture')
+    assert.equal((await call('write_file', write)).structuredContent.code, 'PUBLICATION_UNAVAILABLE')
+    assert.equal((await call('write_files', { files: [write] })).structuredContent.code, 'PUBLICATION_UNAVAILABLE')
+  })
+  assert.equal(await readFile(join(workspace, write.path), 'utf8'), write.content)
+  assert.deepEqual(await readdir(alternate), ['sample.txt'])
+  assert.equal((await readdir(state)).some(name => name.startsWith('.chatlocal-')), false)
+})
+
 test('the owner-selected workspace survives restart with access off and requires the same directory identity', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-selection-')
   const state = join(directory, 'state')
