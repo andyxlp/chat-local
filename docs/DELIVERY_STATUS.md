@@ -511,6 +511,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F07/S08/S09/S16/T08/T17 · `feature/chatlocal-v1`, baseline `72ae124`. Search applies the workspace path guard to each recursively discovered entry. An entry beyond the 20-component or 512-byte path limit marks the search as truncated while eligible siblings remain searchable. The global entry, file, match and operation limits still apply.
 - The authenticated regression first returned `FILE_UNAVAILABLE` for an over-depth subtree followed by a valid sibling. The full suite now verifies both over-depth and over-length cases, returns the eligible sibling and excludes content beyond the guard. `npm test` (51/51) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1).
 
+### Recognize CR line endings in text tools
+
+- 2026-11-28 · partial F01/F05/F07/T17 · `feature/chatlocal-v1`, baseline `8e3371f`. Line reads and search recognize CR, LF, and CRLF. Exact-match previews for consistently CR-terminated files normalize replacement line endings to CR before computing the preview hash.
+- The authenticated regression first returned an empty line range for a CR-only fixture. It now checks line selection, search line numbers, preview bytes and hash, and preservation of the source. `npm test` (51/51) passed on Apple M1 (macOS 26.5.2, Node 26.13.1). In-place replacement remains gated.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

@@ -72,7 +72,7 @@ function selectRange({ content, byteRange }, args) {
     if (offset !== undefined || limit !== undefined || (end_line ?? Infinity) < (start_line ?? 1)) {
       throw new RangeError('Invalid text range')
     }
-    return content.split(/(?<=\n)/u).slice((start_line ?? 1) - 1, end_line).join('').replace(/\r?\n$/, '')
+    return content.split(/(?<=\n|\r(?!\n))/u).slice((start_line ?? 1) - 1, end_line).join('').replace(/(?:\r\n|[\r\n])$/u, '')
   }
   if (offset === undefined && limit === undefined) return content
   return byteRange(offset ?? 0, limit ?? byteLimit)
@@ -115,7 +115,7 @@ async function search(workspace, args, signal) {
         signal.throwIfAborted()
         return
       }
-      const lines = content.split(/\r?\n/)
+      const lines = content.split(/\r\n|[\r\n]/u)
       for (const [index, line] of lines.entries()) {
         if (line.includes(args.query)) matches.push({ path: name, line: index + 1, text: line.trim().slice(0, 200) })
         if (matches.length === wanted) break
@@ -297,7 +297,10 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       const start = content.indexOf(args.old_text)
       if (start < 0 || content.indexOf(args.old_text, start + 1) >= 0) return failure('EDIT_NOT_UNIQUE')
       const usesCRLF = content.includes('\r\n') && !/(?<!\r)\n|\r(?!\n)/u.test(content)
-      const replacement = usesCRLF ? args.new_text.replace(/(?<!\r)\n/gu, '\r\n') : args.new_text
+      const usesCR = content.includes('\r') && !content.includes('\n')
+      let replacement = args.new_text
+      if (usesCRLF) replacement = replacement.replace(/(?<!\r)\n/gu, '\r\n')
+      if (usesCR) replacement = replacement.replace(/\r?\n/gu, '\r')
       const updated = content.slice(0, start) + replacement + content.slice(start + args.old_text.length)
       const metadata = file.metadataForEdit(updated)
       if (metadata.size > byteLimit || Buffer.byteLength(updated) > byteLimit) return failure('LIMIT_EXCEEDED')

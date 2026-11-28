@@ -785,6 +785,20 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   await assert.rejects(readFile(join(workspace, 'binary-new.dat')), { code: 'ENOENT' })
   assert.equal((await call('read_file', { path: 'notes/nested.txt', start_line: 2, end_line: 2 })).content[0].text,
     'local fixture in notes')
+  const classicText = 'First record\rClassic second\rThird record\r'
+  await writeFile(join(workspace, 'notes', 'classic.txt'), classicText)
+  assert.equal((await call('read_file', { path: 'notes/classic.txt', start_line: 2, end_line: 3 })).content[0].text,
+    'Classic second\rThird record')
+  assert.deepEqual((await call('search_files', { path: 'notes/classic.txt', query: 'Classic second' }))
+    .structuredContent.entries, [{ path: 'notes/classic.txt', line: 2, text: 'Classic second' }])
+  const classicPreview = await call('edit_file', {
+    path: 'notes/classic.txt', expected_sha256: createHash('sha256').update(classicText).digest('hex'),
+    old_text: 'Classic second', new_text: 'Revised\nExtra\r\nLast', preview: true,
+  })
+  const classicUpdated = 'First record\rRevised\rExtra\rLast\rThird record\r'
+  assert.equal(classicPreview.content[0].text, classicUpdated)
+  assert.equal(classicPreview.structuredContent.sha256, createHash('sha256').update(classicUpdated).digest('hex'))
+  assert.equal(await readFile(join(workspace, 'notes', 'classic.txt'), 'utf8'), classicText)
   const reportName = 'Báo cáo 2026.txt'
   await writeFile(join(workspace, 'notes', reportName), 'fixture budget')
   assert.equal((await call('read_file', { path: 'notes/' + reportName })).content[0].text, 'fixture budget')
@@ -811,6 +825,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const wide = await call('read_file', { path: 'notes/wide.txt' })
   assert.equal(wide.content[0].text, 'Alpha\r\nBravo')
   assert.deepEqual(wide.structuredContent, { sha256: expectedWideHash, size: utf16.length, encoding: 'utf-16le', bom: true })
+  assert.equal((await call('read_file', { path: 'notes/wide.txt', start_line: 2 })).content[0].text, 'Bravo')
   const rawRange = await call('read_file', { path: 'notes/wide.txt', offset: 2, limit: 10 })
   assert.equal(rawRange.content[0].text, 'Alpha')
   assert.equal(rawRange.structuredContent.sha256, expectedWideHash)
