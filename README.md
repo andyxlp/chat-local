@@ -26,6 +26,8 @@ Add a final argument for idle recovery seconds, such as `npm run benchmark:daemo
 
 On a macOS host that permits `sandbox-exec`, run `sh scripts/check-loopback-network.sh` after building the native helper. It verifies the synthetic approval demo while the OS denies non-loopback networking.
 
+After `npm run build:native`, run `node scripts/check-apfs-workspace.mjs` on a Mac that permits disk-image mounting. The check mounts a disposable APFS image, verifies denial of writes staged on a different volume, and checks that the approved workspace handle refuses a replacement folder after detach.
+
 ## Try the loopback demo
 
 With Apple Command Line Tools and the Node version in `.nvmrc`, run `npm ci --ignore-scripts`, then `npm run alpha:demo`. Type `approve` when prompted. The demo uses the local OAuth and MCP endpoints to read a disposable fixture, reject a stale edit after a simulated local change, and save a fresh preview as a new file. It checks both files, revokes the grant, and cleans up. Press Enter to test denial. It uses loopback and needs no account, public URL, or real files.
