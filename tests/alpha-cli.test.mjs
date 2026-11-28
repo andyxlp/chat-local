@@ -113,6 +113,25 @@ test('alpha refuses to replace a non-socket at the reserved control path', async
   await service.close()
 })
 
+test('alpha refuses a state directory with extended permissions before creating state files', async t => {
+  const state = await mkdtemp('/tmp/chatlocal-state-acl-')
+  t.after(() => rm(state, { recursive: true, force: true }))
+  await run('/bin/chmod', ['+a', 'everyone deny delete', state])
+  assert.equal((await lstat(state)).mode & 0o777, 0o700)
+  try {
+    await assert.rejects(async () => {
+      const service = await startLocalAlpha(state)
+      await service.close()
+    }, /State directory must be owner-only/)
+    await assert.rejects(lstat(join(state, 'control-lease.sqlite')), { code: 'ENOENT' })
+    await assert.rejects(lstat(join(state, 'oauth.sqlite')), { code: 'ENOENT' })
+  } finally {
+    await run('/bin/chmod', ['-a', 'everyone deny delete', state])
+  }
+  const service = await startLocalAlpha(state)
+  await service.close()
+})
+
 test('alpha refuses to start with corrupt OAuth state and preserves it for recovery', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-state-recovery-')
   t.after(() => rm(directory, { recursive: true, force: true }))

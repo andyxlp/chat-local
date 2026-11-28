@@ -28,7 +28,7 @@ With Apple Command Line Tools and the Node version in `.nvmrc`, run `npm ci --ig
 
 ## Run the local alpha
 
-Use an Apple Silicon Mac with Apple Command Line Tools and the Node version in `.nvmrc`. Run `npm ci --ignore-scripts` and `npm run build:native`. Prepare a disposable workspace and a separate state directory on the same volume. Set the state directory to mode `0700`. Put a mode `0600` JSON file with one locally registered OAuth client in that directory. To register multiple clients, use a JSON array of up to eight registration objects with unique IDs. Use synthetic credentials and an exact HTTPS redirect URI from your test client.
+Use an Apple Silicon Mac with Apple Command Line Tools and the Node version in `.nvmrc`. Run `npm ci --ignore-scripts` and `npm run build:native`. Prepare a disposable workspace and a separate state directory on the same volume. Use a state directory you own with mode `0700` and no extended ACL. Put a mode `0600` JSON file with one locally registered OAuth client in that directory. To register multiple clients, use a JSON array of up to eight registration objects with unique IDs. Use synthetic credentials and an exact HTTPS redirect URI from your test client.
 
 Run `npm run alpha -- STATE_DIR WORKSPACE STATE_DIR/client.json`. The default listener is `127.0.0.1:47382`. Use the same port and state directory on restart to retain grant bindings. The alpha can recover its stale control socket after an interrupted exit. The service always starts off.
 

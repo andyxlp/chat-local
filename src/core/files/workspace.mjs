@@ -1,18 +1,27 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 const limit = 256 * 1024
 const helper = fileURLToPath(new URL('../../../build/workspace-file', import.meta.url))
+const runHelper = promisify(execFile)
 const unsupportedNameCharacter = /[^\p{L}\p{M}\p{N}_. ()-]/u
 const secretName = /^(?:id_(?:rsa|dsa|ed25519|ecdsa)(?:\.|$)|authorized_keys$)|(?:password|secret|credential|token|keychain)|\.(?:env|pem|key|p12|pfx|kdbx)$/i
 
 export class WorkspaceConflict extends Error {}
 export class WorkspaceLimit extends Error {}
 export class WorkspaceOutcomeUnknown extends Error {}
+
+export async function assertPrivateState(path, identity) {
+  const canonical = await realpath(path)
+  await runHelper(helper, ['check-state', canonical, String(identity.dev), String(identity.ino)], {
+    timeout: 3000, env: {},
+  }).catch(() => { throw new Error('State directory must be owner-only with mode 0700 and no extended ACL') })
+}
 
 function protectedName(name) {
   const normalized = name.normalize('NFKC')

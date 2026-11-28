@@ -381,6 +381,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S05/S16/R07/T05/T22 · `feature/chatlocal-v1`, baseline `0f1713d`. The startup error now points the owner to the documented recovery flow. The owner keeps the old state directory and starts with a new private state directory on the original loopback port. Access starts Off and requires a new pairing approval.
 - A synthetic fixture creates an approved grant, damages the old store, verifies fail-closed startup, and relaunches the CLI with the new state directory on the same loopback URL. It confirms the old bearer is denied before and after reapproval, the new bearer reads the fixture, and the damaged database remains byte-for-byte unchanged during recovery. Focused tests, `npm test` (37/37), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Native recovery UI and the hosted client's reauthorization behavior remain unverified.
 
+### Require an owner-only state directory on macOS
+
+- 2026-11-28 · partial S05/S07/S08/S09/S16/T05/T07/T08 · `feature/chatlocal-v1`, baseline `a37cf95`. Before opening SQLite or binding listeners, the daemon verifies the owner and mode and checks the pinned directory descriptor for an extended ACL. Extended ACLs and indeterminate queries are refused. The existing native staging check now uses the same validation before file operations and before create publication. [Apple descriptor ACL API](https://github.com/apple-oss-distributions/Libc/blob/main/posix1e/acl_get.3)
+- The startup fixture previously accepted a mode `0700` directory with a synthetic ACL. It now refuses before creating state files and starts after the fixture ACL is removed. The staged-write fixture rejects publication if an ACL appears before commit and clears its temporary file. `npm test` passed 39/39 and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). `bash scripts/check-loopback-network.sh` passed the sandboxed synthetic demo and non-loopback denial outside the nested Codex sandbox. This checks the state directory at the recorded boundaries. Continuous monitoring of OAuth storage permissions remains unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

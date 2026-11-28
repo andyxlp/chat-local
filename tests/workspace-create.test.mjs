@@ -85,6 +85,19 @@ test('native create discards its staged bytes when the daemon stalls before comm
   })
 })
 
+test('native create rejects an extended ACL added to the state directory before commit', async t => {
+  await withStagedCreate(t, async ({ root, state, finish }) => {
+    execFileSync('/bin/chmod', ['+a', 'everyone deny delete', state])
+    try {
+      assert.deepEqual(await finish('C'), [1, null])
+      assert.deepEqual(await readdir(root), [])
+      assert.deepEqual(await readdir(state), [])
+    } finally {
+      execFileSync('/bin/chmod', ['-a', 'everyone deny delete', state])
+    }
+  })
+})
+
 test('native create denies directory replacement between staging and commit', async t => {
   for (const location of ['root', 'state']) {
     await t.test(location, async t => {

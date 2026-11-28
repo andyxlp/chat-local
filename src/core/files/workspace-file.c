@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/acl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -28,8 +29,25 @@ static int same_root(int fd, const char *path, const struct stat *approved) {
 
 static int same_private_state(int fd, const char *path, const struct stat *approved) {
     struct stat current;
-    return !fstat(fd, &current) && current.st_uid == getuid() &&
-        (current.st_mode & 0777) == 0700 && same_root(fd, path, approved);
+    if (fstat(fd, &current) || current.st_uid != getuid() ||
+        (current.st_mode & 0777) != 0700 || !same_root(fd, path, approved)) return 0;
+    acl_t acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
+    if (!acl) return errno == ENOENT;
+    acl_free(acl);
+    return 0;
+}
+
+static struct stat directory_identity(const char *device, const char *inode) {
+    return (struct stat) {
+        .st_dev = (dev_t)strtoull(device, NULL, 10), .st_ino = (ino_t)strtoull(inode, NULL, 10)
+    };
+}
+
+static int open_private_state(const char *path, const struct stat *approved) {
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+    if (fd < 0 || same_private_state(fd, path, approved)) return fd;
+    close(fd);
+    return -1;
 }
 
 static int staging_name(const char *name) {
@@ -179,6 +197,13 @@ static int same_directory(int root, const char *path, dev_t device, int director
 }
 
 int main(int argc, char **argv) {
+    if (argc == 5 && !strcmp(argv[1], "check-state")) {
+        struct stat approved = directory_identity(argv[3], argv[4]);
+        int state = open_private_state(argv[2], &approved);
+        if (state < 0) return 1;
+        close(state);
+        return 0;
+    }
     if (argc != 9 && argc != 11) return 1;
     const char *action = argv[1], *root = argv[2], *name = argv[8];
     int list = !strcmp(action, "list");
@@ -188,17 +213,11 @@ int main(int argc, char **argv) {
     int root_info = info && !strcmp(name, ".");
     if (strlen(name) > 512 || (create && !safe_name(name))) return 1;
     const char *staging = argv[5];
-    struct stat staging_identity = {
-        .st_dev = (dev_t)strtoull(argv[6], NULL, 10),
-        .st_ino = (ino_t)strtoull(argv[7], NULL, 10)
-    };
-    int stage = open(staging, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
-    if (stage < 0 || !same_private_state(stage, staging, &staging_identity)) return 1;
+    struct stat staging_identity = directory_identity(argv[6], argv[7]);
+    int stage = open_private_state(staging, &staging_identity);
+    if (stage < 0) return 1;
     if (!strcmp(action, "discard")) return discard_staged_file(stage, name);
-    struct stat approved = {
-        .st_dev = (dev_t)strtoull(argv[3], NULL, 10),
-        .st_ino = (ino_t)strtoull(argv[4], NULL, 10)
-    };
+    struct stat approved = directory_identity(argv[3], argv[4]);
     int rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
     if (rootfd < 0 || !same_root(rootfd, root, &approved)) return 1;
     char parent_path[513] = "";

@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { isAbsolute, join } from 'node:path'
 import { createIssuer } from './auth/issuer.mjs'
 import { openOAuthStore } from './auth/store.mjs'
-import { openWorkspace } from './files/workspace.mjs'
+import { assertPrivateState, openWorkspace } from './files/workspace.mjs'
 import { acquireControlLease } from './state/control-lease.mjs'
 import { workspaceDenial } from './policy/workspace.mjs'
 
@@ -51,10 +51,11 @@ async function body(request) {
 }
 
 export async function startLocalAlpha(stateDirectory, { client, workspace: workspacePath, port = 0 } = {}) {
-  const directory = await lstat(stateDirectory)
-  if (!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o777) !== 0o700) {
+  const directory = await lstat(stateDirectory, { bigint: true })
+  if (!directory.isDirectory() || directory.uid !== BigInt(process.getuid()) || (directory.mode & 0o777n) !== 0o700n) {
     throw new Error('State directory must be owned by the current user with mode 0700')
   }
+  await assertPrivateState(stateDirectory, directory)
   const controlAuthorization = 'Bearer ' + randomBytes(32).toString('hex')
   const controlCredential = Buffer.from(controlAuthorization)
   let workspace = workspacePath ? await openWorkspace(workspacePath, stateDirectory) : undefined
