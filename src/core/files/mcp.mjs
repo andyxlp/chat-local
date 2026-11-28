@@ -4,6 +4,7 @@ import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotoc
 import { decodeWorkspaceText, encodeWorkspaceText, TextEncodingError } from './text-file.mjs'
 import { isWorkspaceRelativePath, WorkspaceConflict, WorkspaceLimit, WorkspaceOutcomeUnknown } from './workspace.mjs'
 import { workspaceDenial } from '../policy/workspace.mjs'
+import { PublicFetchError } from '../network/public-fetch.mjs'
 
 const path = { type: 'string', minLength: 1, maxLength: 512 }
 const schema = (fields, required = Object.keys(fields)) => fromJsonSchema({
@@ -72,6 +73,7 @@ const inputSchemas = {
   job_status: schema({ id: approvalId, cursor: { type: 'integer', minimum: 0, maximum: 128 } }, ['id']),
   stop_job: schema({ id: approvalId }),
   list_jobs: schema({ offset: { ...pageFields.offset, maximum: 64 }, limit: { ...pageFields.limit, maximum: 64 } }, []),
+  fetch_url: schema({ url: { type: 'string', minLength: 1, maxLength: 2048 } }),
 }
 const result = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data })
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value))
@@ -164,7 +166,8 @@ async function write(workspace, args, signal, expiresAt, prepared) {
   return { content: [{ type: 'text', text: 'Created file' }], structuredContent: metadata }
 }
 
-export function workspaceHandler(workspace, grant, state, accessSignal, activity, trackOperation, publicationEnabled, commands) {
+export function workspaceHandler(workspace, grant, state, accessSignal, activity, trackOperation,
+  { publicationEnabled, commands, fetchUrl }) {
   return toNodeHandler(createMcpHandler(() => {
     const server = new McpServer({ name: 'ChatLocal', version: '0.0.0' }, { instructions })
     const register = (name, options, capability, operation, timeoutMs = 8000) => server.registerTool(name, options, (args, extra) => trackOperation(async () => {
@@ -198,6 +201,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
         record('failed')
         if (error instanceof TextEncodingError) return failure('INVALID_TEXT_ENCODING')
         if (error instanceof RangeError) return failure('INVALID_RANGE')
+        if (error instanceof PublicFetchError) return failure(error.code)
         return failure(fileFailureCode(error))
       }
     }))
@@ -207,6 +211,13 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
     }, 'read', async (_args, signal) => {
       await workspace.info('.', signal)
       return result({ workspaceId: workspace.id })
+    })
+    register('fetch_url', {
+      description: 'Read bounded UTF-8 text over public HTTPS when the owner has enabled fetch for this grant.',
+      inputSchema: inputSchemas.fetch_url, annotations: { readOnlyHint: true, openWorldHint: true },
+    }, 'read', async ({ url }, signal) => {
+      const fetched = await fetchUrl(url, signal)
+      return fetched.code ? failure(fetched.code) : result(fetched)
     })
     register('request_approval', {
       description: 'Request local approval for one command in the approved workspace. The request does not execute the command.',

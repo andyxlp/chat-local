@@ -1,6 +1,7 @@
 import { Resolver } from 'node:dns/promises'
 import { request as httpsRequest } from 'node:https'
 import { BlockList, isIP } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { checkServerIdentity } from 'node:tls'
 
 const maxBytes = 256 * 1024
@@ -31,6 +32,17 @@ function publicAddress(address) {
   const family = isIP(address)
   if (family === 4) return !denied.check(address, 'ipv4')
   return family === 6 && !address.includes('%') && globalV6.check(address, 'ipv6') && !denied.check(address, 'ipv6')
+}
+
+function localAddresses(interfaces) {
+  const addresses = new BlockList()
+  for (const entries of Object.values(interfaces())) {
+    for (const { address } of entries ?? []) {
+      const literal = address.split('%', 1)[0]
+      if (publicAddress(literal)) addresses.addAddress(literal, isIP(literal) === 4 ? 'ipv4' : 'ipv6')
+    }
+  }
+  return addresses
 }
 
 function targetUrl(input, base) {
@@ -105,7 +117,8 @@ async function readText(response) {
   }
 }
 
-export function createPublicFetch({ request = httpsRequest, resolve = resolveAddresses, timeoutMs = 5000 } = {}) {
+export function createPublicFetch({ request = httpsRequest, resolve = resolveAddresses,
+  interfaces = networkInterfaces, timeoutMs = 5000 } = {}) {
   return async function fetchPublic(input, accessSignal) {
     const deadline = AbortSignal.timeout(timeoutMs)
     const signal = accessSignal ? AbortSignal.any([deadline, accessSignal]) : deadline
@@ -121,7 +134,9 @@ export function createPublicFetch({ request = httpsRequest, resolve = resolveAdd
           throw new PublicFetchError('FETCH_DNS_UNAVAILABLE')
         }
         signal.throwIfAborted()
-        if (!addresses.length || addresses.length > 32 || addresses.some(address => !publicAddress(address))) {
+        const local = localAddresses(interfaces)
+        if (!addresses.length || addresses.length > 32 || addresses.some(address =>
+          !publicAddress(address) || local.check(address, isIP(address) === 4 ? 'ipv4' : 'ipv6'))) {
           throw new PublicFetchError('FETCH_DESTINATION_DENIED')
         }
         const response = await pinnedResponse(request, url, hostname, addresses[0], signal)

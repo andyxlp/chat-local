@@ -11,6 +11,7 @@ import { workspaceDenial } from './policy/workspace.mjs'
 import { createCommandApprovals } from './policy/command-approvals.mjs'
 import { runForegroundCommand } from './execution/foreground.mjs'
 import { createJobRegistry } from './execution/jobs.mjs'
+import { createPublicFetch } from './network/public-fetch.mjs'
 
 function listen(server, options) {
   server.listen(options)
@@ -92,6 +93,13 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   let workspaceRevision = 0
   const approvals = createCommandApprovals()
   const jobs = createJobRegistry()
+  const fetchPublic = createPublicFetch()
+  let fetchPermission
+  let fetchRunning = false
+  function disableFetch() {
+    fetchPermission?.controller.abort()
+    fetchPermission = undefined
+  }
   let runWindow
   let foregroundRunning = false
   function closeRunWindow() {
@@ -117,6 +125,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
     for (const controller of activeByGrant.get(id) ?? []) controller.abort()
     if (runWindow?.grantId === id) {
       closeRunWindow()
+      disableFetch()
       modeRevision++
       state.mode = 'edit'
     }
@@ -124,6 +133,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   function cancelGrant(id) {
     approvals.owner.revoke(id)
     void jobs.revoke(id)
+    if (fetchPermission?.grantId === id) disableFetch()
     endRunForGrant(id)
   }
   function trackGrant({ grantId: id, clientId, expiresAt }, response) {
@@ -180,6 +190,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
     modeRevision++
     const cancelsAccess = mode === 'off' || state.mode === 'run' || (state.mode === 'edit' && mode === 'review')
     closeRunWindow()
+    disableFetch()
     state.remoteEnabled = mode !== 'off'
     state.mode = mode === 'off' ? 'review' : mode
     if (cancelsAccess) {
@@ -218,7 +229,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
       return json(response, 401, { error: 'AUTH_REQUIRED' })
     }
     if (request.url === '/status' && request.method === 'GET') {
-      return json(response, 200, { ...state, filePublicationEnabled: filePublicationEnabled(),
+      return json(response, 200, { ...state, filePublicationEnabled: filePublicationEnabled(), publicFetchEnabled: Boolean(fetchPermission),
         ...(runTimeRemaining() > 0 && { runExpiresAt: runWindow.expiresAt, jobsEnabled: runWindow.jobsEnabled }) })
     }
     if (request.url === '/workspace' && request.method === 'GET') {
@@ -252,6 +263,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
             mode: state.remoteEnabled ? state.mode : 'off',
             workspaceSelected: state.workspaceId !== null,
             filePublicationEnabled: filePublicationEnabled(),
+            publicFetchEnabled: Boolean(fetchPermission),
           },
           runtime: { node: process.version, platform: process.platform, arch: process.arch },
           oauth: { configured: Boolean(issuer), activeGrants: store.listGrants().length },
@@ -291,10 +303,24 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
       }
     }
     if (request.method === 'POST' && ['/mode', '/approve', '/deny', '/revoke', '/workspace', '/command-decide',
-      '/jobs-toggle', '/job-stop'].includes(request.url)) {
+      '/jobs-toggle', '/job-stop', '/fetch-toggle'].includes(request.url)) {
       try {
         const input = await body(request)
         if (stopping || response.destroyed) return
+        if (request.url === '/fetch-toggle' && typeof input.enabled === 'boolean') {
+          if (input.enabled) {
+            const grant = store.listGrants().find(entry => entry.grantId === input.grantId)
+            if (workspaceDenial({ grant, state, workspaceId: workspace?.id, capability: 'read', now: Date.now() })) {
+              return json(response, 409, { error: 'CONTROL_REJECTED' })
+            }
+            if (fetchPermission?.grantId !== grant.grantId) {
+              disableFetch()
+              fetchPermission = { grantId: grant.grantId, controller: new AbortController() }
+            }
+          } else disableFetch()
+          store.activity.record(input.enabled ? 'fetch_enable' : 'fetch_disable', 'success')
+          return response.writeHead(204).end()
+        }
         if (request.url === '/jobs-toggle' && typeof input.enabled === 'boolean' && runTimeRemaining() > 0) {
           runWindow.jobsEnabled = input.enabled
           if (!input.enabled) {
@@ -524,8 +550,21 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
         listJobs: (offset, limit) => jobs.list(grant, offset, limit),
         stopJob: id => jobs.stop(grant, id),
       }
+      async function fetchUrl(url, operationSignal) {
+        const permission = fetchPermission
+        if (permission?.grantId !== grant.grantId) return { code: 'FETCH_DISABLED' }
+        if (fetchRunning) return { code: 'FETCH_BUSY' }
+        fetchRunning = true
+        const lifetime = AbortSignal.any([operationSignal, permission.controller.signal])
+        try {
+          await selected.info('.', lifetime)
+          return await fetchPublic(url, lifetime)
+        } finally {
+          fetchRunning = false
+        }
+      }
       return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation,
-        publicationEnabled, commands)(request, response)
+        { publicationEnabled, commands, fetchUrl })(request, response)
     } catch {
       if (response.headersSent || response.destroyed) return response.destroy()
       return json(response, 500, { error: failure })

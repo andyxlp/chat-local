@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import childProcess, { execFileSync, spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { createServer, request, ServerResponse } from 'node:http'
+import https from 'node:https'
+import { Readable } from 'node:stream'
 import { syncBuiltinESMExports } from 'node:module'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -278,7 +280,7 @@ test('fresh local service keeps remote disabled and control private', async t =>
   const malformed = await control(socket, '/mode', { method: 'POST', headers, body: '{' })
   assert.equal(malformed.status, 400)
   assert.deepEqual(JSON.parse(status.body), {
-    remoteEnabled: false, mode: 'review', workspaceId: null, filePublicationEnabled: false,
+    remoteEnabled: false, mode: 'review', workspaceId: null, filePublicationEnabled: false, publicFetchEnabled: false,
   })
   assert.equal((await control(socket, '/status', { headers: { ...headers, origin: 'https://example.invalid' } })).status, 403)
   assert.equal((await control(socket, '/status', { headers: { ...headers, host: 'example.invalid' } })).status, 403)
@@ -496,6 +498,82 @@ test('background jobs require separate opt-in and exact approval, with scoped mo
       intercept.mock.restore()
       syncBuiltinESMExports()
     }
+  } finally {
+    await Promise.all([client.close(), other.client.close()])
+  }
+})
+
+test('public fetch requires owner opt-in and disabling it cancels a scoped request', { timeout: 10000 }, async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-fetch-control-')
+  const state = join(directory, 'state')
+  const workspace = join(directory, 'workspace')
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(workspace)
+  const calls = []
+  const stalled = Promise.withResolvers()
+  const intercept = t.mock.method(https, 'request', (options, receive) => {
+    calls.push(options)
+    const outgoing = new EventEmitter()
+    outgoing.end = () => {
+      if (options.path === '/stall') {
+        options.signal.addEventListener('abort', () => outgoing.emit('error', options.signal.reason), { once: true })
+        stalled.resolve()
+      } else receive(Object.assign(Readable.from([Buffer.from('public fixture')]), {
+        statusCode: 200, headers: { 'content-type': 'text/plain' },
+      }))
+    }
+    return outgoing
+  })
+  syncBuiltinESMExports()
+  let service
+  t.after(async () => {
+    intercept.mock.restore()
+    syncBuiltinESMExports()
+    await service?.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const clientId = 'public-fetch-fixture'
+  service = await startLocalAlpha(state, {
+    workspace, client: { client_id: clientId, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' },
+  })
+  const socket = service.controlSocketPath
+  const headers = { authorization: service.controlAuthorization }
+  const owner = (path, payload) => control(socket, path, payload === undefined ? { headers } : {
+    headers, method: 'POST', body: JSON.stringify(payload),
+  })
+  assert.equal((await owner('/mode', { mode: 'review' })).status, 204)
+  const pair = () => pairSyntheticClient({ mcpUrl: service.mcpUrl, clientId,
+    decide: async pairing => (await owner('/approve', pairing)).status === 204,
+  })
+  const authorization = await pair()
+  const [{ grantId }] = JSON.parse((await owner('/grants')).body)
+  const { client } = await connectHarness({ url: service.mcpUrl, authorization })
+  const other = await connectHarness({ url: service.mcpUrl, authorization: await pair() })
+  const url = 'https://93.184.216.34/page?fixture=private-marker'
+  const call = target => client.callTool({ name: 'fetch_url', arguments: { url: target } })
+  try {
+    assert.equal((await call(url)).structuredContent.code, 'FETCH_DISABLED')
+    assert.equal(calls.length, 0)
+    assert.equal((await control(socket, '/fetch-toggle', { method: 'POST', body: '{}' })).status, 401)
+    assert.equal((await owner('/fetch-toggle', { enabled: true, grantId })).status, 204)
+    assert.equal(JSON.parse((await owner('/status')).body).publicFetchEnabled, true)
+    assert.equal((await other.client.callTool({ name: 'fetch_url', arguments: { url } })).structuredContent.code, 'FETCH_DISABLED')
+    assert.equal((await call('https://127.0.0.1/')).structuredContent.code, 'FETCH_DESTINATION_DENIED')
+    assert.equal(calls.length, 0)
+    assert.deepEqual((await call(url)).structuredContent, { status: 200, contentType: 'text/plain', text: 'public fixture' })
+    assert.equal(calls[0].hostname, '93.184.216.34')
+    assert.equal((await owner('/activity')).body.includes('private-marker'), false)
+    assert.equal((await fetch(new URL('/fetch-toggle', service.mcpUrl), { method: 'POST', headers: { authorization } })).status, 404)
+    const running = call('https://93.184.216.34/stall')
+    await Promise.race([stalled.promise, running.then(() => { throw new Error('Fixture request did not reach the socket') })])
+    assert.equal((await call(url)).structuredContent.code, 'FETCH_BUSY')
+    assert.equal((await owner('/fetch-toggle', { enabled: false })).status, 204)
+    assert.equal((await running).structuredContent.code, 'FETCH_CANCELED')
+    assert.equal((await call(url)).structuredContent.code, 'FETCH_DISABLED')
+    assert.equal((await owner('/fetch-toggle', { enabled: true, grantId })).status, 204)
+    assert.equal((await owner('/mode', { mode: 'off' })).status, 204)
+    assert.equal((await owner('/mode', { mode: 'review' })).status, 204)
+    assert.equal((await call(url)).structuredContent.code, 'FETCH_DISABLED')
   } finally {
     await Promise.all([client.close(), other.client.close()])
   }
@@ -1580,7 +1658,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.deepEqual(preview.headers['cache-control'], 'no-store')
   const report = JSON.parse(preview.body)
   assert.deepEqual(report.service, {
-    listener: 'loopback', mode: 'review', workspaceSelected: true, filePublicationEnabled: false,
+    listener: 'loopback', mode: 'review', workspaceSelected: true, filePublicationEnabled: false, publicFetchEnabled: false,
   })
   assert.deepEqual(report.oauth, { configured: true, activeGrants: 1 })
   assert.equal(report.activity.available, true)

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
+import { execFileSync } from 'node:child_process'
+import { EventEmitter, once } from 'node:events'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer, request as httpsRequest } from 'node:https'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 import { createPublicFetch } from '../src/core/network/public-fetch.mjs'
@@ -27,6 +31,10 @@ test('public fetch rejects non-HTTPS, credentials, non-public addresses and mixe
     'https://[::ffff:127.0.0.1]/', 'https://[2001:db8::1]/', 'https://[fe80::1]/',
     'https://localhost/', 'https://workstation.local/', 'https://public.example/',
   ]) await assert.rejects(fetch(url), { code: 'FETCH_DESTINATION_DENIED' })
+  const assigned = createPublicFetch({ request, resolve: async () => ['93.184.216.34'],
+    interfaces: () => ({ fixture: [{ address: '93.184.216.34' }] }),
+  })
+  await assert.rejects(assigned('https://public.example/'), { code: 'FETCH_DESTINATION_DENIED' })
   assert.deepEqual(calls, [])
 })
 
@@ -110,4 +118,42 @@ test('the same request signal bounds a stalled socket and owner cancellation', a
   const pending = fetch('https://public.example/', controller.signal)
   controller.abort()
   await assert.rejects(pending, { code: 'FETCH_CANCELED' })
+})
+
+test('a real TLS handshake checks the original host rather than the pinned address', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-fetch-tls-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const config = join(directory, 'openssl.conf')
+  const certPath = join(directory, 'fixture.crt')
+  const keyPath = join(directory, 'fixture.key')
+  await writeFile(config, `[req]
+prompt = no
+distinguished_name = name
+x509_extensions = extensions
+[name]
+CN = trusted.example
+[extensions]
+subjectAltName = DNS:trusted.example
+`)
+  execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-keyout', keyPath, '-out', certPath, '-config', config], { stdio: 'ignore', timeout: 5000 })
+  const [cert, key] = await Promise.all([readFile(certPath), readFile(keyPath)])
+  const received = []
+  const server = createServer({ cert, key }, (req, res) => {
+    received.push({ authority: req.headers.host, servername: req.socket.servername, path: req.url })
+    res.writeHead(200, { 'content-type': 'text/plain' }).end('TLS fixture')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections() }))
+  const port = server.address().port
+  const fetch = createPublicFetch({ resolve: async () => ['93.184.216.34'], request(options, receive) {
+    assert.equal(options.hostname, '93.184.216.34')
+    assert.equal(options.port, 443)
+    // Only the fixture reroutes the dial. Keep real TLS verification and HTTP authority.
+    return httpsRequest({ ...options, hostname: '127.0.0.1', port, ca: cert }, receive)
+  } })
+  assert.equal((await fetch('https://trusted.example/docs')).text, 'TLS fixture')
+  await assert.rejects(fetch('https://different.example/docs'), { code: 'FETCH_UNAVAILABLE' })
+  assert.deepEqual(received, [{ authority: 'trusted.example', servername: 'trusted.example', path: '/docs' }])
 })
