@@ -411,6 +411,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S08/S10/S16/R08/T08/T17/T22 · `feature/chatlocal-v1`, baseline `20da6a9`. The native helper first opens an empty private stage and sends its inode. It waits for the daemon to record the identity in SQLite before writing file contents. Publication has a separate authorization after the helper flushes the stage and the daemon rechecks cancellation and expiry.
 - The native fixture previously found staged bytes before the journal acknowledgment. It now asserts that the stage is empty at that boundary. The authenticated loopback fixture holds the journal acknowledgment, reads the matching record from a separate SQLite connection, verifies zero bytes on disk, then allows staging and exercises cancellation before publication. `npm test` (42/42) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). An interruption before the journal insert can still leave an empty stage. Simultaneous process termination and power loss remain untested.
 
+### Verify staged-write recovery after process termination
+
+- 2026-11-28 · partial S06/S10/R06/R07/R08/T06/T17/T22/T26 · `feature/chatlocal-v1`, baseline `66e7d81`. An authenticated synthetic MCP request reached the publication boundary and left real staged bytes on disk. The fixture held the commit signal, stopped the native helper, and sent `SIGKILL` to the dedicated daemon process group. It confirmed both processes exited and the interrupted request received no success response.
+- The restarted daemon used the same loopback URL, started Off, removed the original staged file, and left the destination absent. After the owner resumed Edit, the same grant could explicitly retry the create. The focused test, `npm test` (43/43), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This exercises process termination before publication. Power loss and a lost response after publication remain separate evidence gaps.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
@@ -423,7 +428,7 @@ Status is open. The following entry points cover synthetic local behavior. Indep
 | S12, S16, S17 / T14, T15, T18 | [Loopback tests](../tests/local-alpha.test.mjs) verify published instructions, request bounds, grant-specific behavior and redacted diagnostics. [CLI tests](../tests/alpha-cli.test.mjs) verify startup error redaction. | Egress capture and hosted client behavior, sustained load and edge limits. |
 | S01, S18, S19 / T01, T16 | [Pinned lockfile](../package-lock.json) and [CLI lifecycle tests](../tests/alpha-cli.test.mjs) cover local dependency selection and process recovery. | Tunnel ownership/TLS, production packaging, installer/update provenance and independent sign-off. |
 
-G1 remains open. Remaining evidence includes concurrent path and mount races, recovery after abrupt interruption of a write, cancellation during long-lived streaming, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
+G1 remains open. Remaining evidence includes concurrent path and mount races, recovery after power loss or interruption after publication, cancellation during long-lived streaming, complete F01–F08 conformance, and independent preliminary review. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.

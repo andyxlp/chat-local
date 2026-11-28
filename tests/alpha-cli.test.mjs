@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { startLocalAlpha } from '../src/core/local-alpha.mjs'
@@ -165,6 +166,119 @@ test('alpha reclaims only recorded staging files when it restarts', async t => {
     assert.equal(journal.prepare('SELECT count(*) AS total FROM staged_writes').get().total, 0)
   } finally {
     journal.close()
+  }
+})
+
+test('alpha recovers a staged create after the daemon and its helper are killed', { timeout: 10000 }, async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-write-crash-')
+  const workspace = join(directory, 'workspace')
+  const state = join(directory, 'state')
+  await mkdir(workspace)
+  await mkdir(state, { mode: 0o700 })
+  const client = { client_id: 'crash-fixture', redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' }
+  const moduleUrl = new URL('../src/core/local-alpha.mjs', import.meta.url)
+  const script = `
+    import childProcess from 'node:child_process'
+    import { syncBuiltinESMExports } from 'node:module'
+    import { startLocalAlpha } from ${JSON.stringify(moduleUrl.href)}
+    const spawn = childProcess.spawn
+    childProcess.spawn = (command, args, options) => {
+      const child = spawn(command, args, options)
+      if (args[0] === 'create') {
+        const end = child.stdin.end.bind(child.stdin)
+        child.stdin.end = (chunk, ...rest) => {
+          if (chunk !== 'C') return end(chunk, ...rest)
+          if (!child.kill('SIGSTOP')) throw new Error('Could not stop fixture helper')
+          process.send({ helper: child.pid, stage: args[9] })
+          return child.stdin
+        }
+      }
+      return child
+    }
+    syncBuiltinESMExports()
+    const service = await startLocalAlpha(process.argv[1], {
+      workspace: process.argv[2], client: JSON.parse(process.argv[3]),
+    })
+    process.send({ url: service.mcpUrl.href, control: service.controlAuthorization })
+  `
+  const daemon = spawn(process.execPath, ['--input-type=module', '-e', script, state, workspace, JSON.stringify(client)],
+    { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+  const exited = once(daemon, 'exit')
+  let killed = false
+  const killFixture = () => {
+    if (killed) return
+    killed = true
+    try {
+      process.kill(-daemon.pid, 'SIGKILL')
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
+  }
+  t.after(async () => {
+    killFixture()
+    await exited
+    await rm(directory, { recursive: true, force: true })
+  })
+  const message = () => Promise.race([
+    once(daemon, 'message').then(([value]) => value),
+    exited.then(() => { throw new Error('Fixture daemon exited early') }),
+  ])
+  const { url, control } = await message()
+  const mcpUrl = new URL(url)
+  const owner = (path, data) => requestControl(join(state, 'control.sock'), control, path, data)
+  assert.equal((await owner('/mode', { mode: 'edit' })).status, 204)
+  const authorization = await pairSyntheticClient({
+    mcpUrl, clientId: client.client_id,
+    decide: async ({ id, code }) => (await owner('/approve', { id, code })).status === 204,
+  })
+  const connected = await connectHarness({ url: mcpUrl, authorization })
+  t.after(() => connected.client.close())
+  const staging = message()
+  const writing = connected.client.callTool({
+    name: 'write_file', arguments: { path: 'interrupted.txt', content: 'synthetic staged bytes' },
+  }).catch(error => error)
+  const { helper, stage } = await staging
+  assert.match(stage, /^\.chatlocal-[a-f0-9]{24}$/)
+  const stagedPath = join(state, stage)
+  assert.equal(await readFile(stagedPath, 'utf8'), 'synthetic staged bytes')
+  killFixture()
+  assert.deepEqual(await exited, [null, 'SIGKILL'])
+  assert.ok(await writing instanceof Error)
+  const deadline = performance.now() + 2000
+  while (true) {
+    try {
+      process.kill(helper, 0)
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+      break
+    }
+    assert.ok(performance.now() < deadline, 'Fixture helper did not exit')
+    await delay(20)
+  }
+  assert.equal(await readFile(stagedPath, 'utf8'), 'synthetic staged bytes')
+  const recovered = await startLocalAlpha(state, { workspace, client, port: Number(mcpUrl.port) })
+  try {
+    assert.equal(recovered.mcpUrl.href, url)
+    const denied = await fetch(url, { headers: { authorization } })
+    assert.equal(denied.status, 403)
+    assert.deepEqual(await denied.json(), { error: 'REMOTE_PAUSED' })
+    await assert.rejects(lstat(stagedPath), { code: 'ENOENT' })
+    const destination = join(workspace, 'interrupted.txt')
+    await assert.rejects(lstat(destination), { code: 'ENOENT' })
+    const changed = await requestControl(join(state, 'control.sock'), recovered.controlAuthorization, '/mode', { mode: 'edit' })
+    assert.equal(changed.status, 204)
+    const retry = await connectHarness({ url: recovered.mcpUrl, authorization })
+    try {
+      const result = await retry.client.callTool({
+        name: 'write_file', arguments: { path: 'interrupted.txt', content: 'synthetic staged bytes' },
+      })
+      assert.equal(result.isError, undefined)
+      assert.equal(await readFile(destination, 'utf8'), 'synthetic staged bytes')
+    } finally {
+      await retry.client.close()
+    }
+  } finally {
+    await recovered.close()
   }
 })
 
