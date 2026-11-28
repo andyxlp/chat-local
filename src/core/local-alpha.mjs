@@ -10,6 +10,7 @@ import { acquireControlLease } from './state/control-lease.mjs'
 import { workspaceDenial } from './policy/workspace.mjs'
 import { createCommandApprovals } from './policy/command-approvals.mjs'
 import { runForegroundCommand } from './execution/foreground.mjs'
+import { createJobRegistry } from './execution/jobs.mjs'
 
 function listen(server, options) {
   server.listen(options)
@@ -90,12 +91,14 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   let modeRevision = 0
   let workspaceRevision = 0
   const approvals = createCommandApprovals()
+  const jobs = createJobRegistry()
   let runWindow
   let foregroundRunning = false
   function closeRunWindow() {
     clearTimeout(runWindow?.timer)
     runWindow = undefined
     approvals.owner.clear()
+    void jobs.stopAll()
   }
   const runTimeRemaining = () => runWindow
     ? Math.min(runWindow.expiresAt - Date.now(), runWindow.deadline - performance.now()) : 0
@@ -110,14 +113,18 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   const activeByClient = new Map()
   const pendingWorkspaceOperations = new Set()
   let activeRequests = 0
-  function cancelGrant(id) {
+  function endRunForGrant(id) {
     for (const controller of activeByGrant.get(id) ?? []) controller.abort()
-    approvals.owner.revoke(id)
     if (runWindow?.grantId === id) {
       closeRunWindow()
       modeRevision++
       state.mode = 'edit'
     }
+  }
+  function cancelGrant(id) {
+    approvals.owner.revoke(id)
+    void jobs.revoke(id)
+    endRunForGrant(id)
   }
   function trackGrant({ grantId: id, clientId, expiresAt }, response) {
     const clientRequests = activeByClient.get(clientId) ?? 0
@@ -212,7 +219,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
     }
     if (request.url === '/status' && request.method === 'GET') {
       return json(response, 200, { ...state, filePublicationEnabled: filePublicationEnabled(),
-        ...(runTimeRemaining() > 0 && { runExpiresAt: runWindow.expiresAt }) })
+        ...(runTimeRemaining() > 0 && { runExpiresAt: runWindow.expiresAt, jobsEnabled: runWindow.jobsEnabled }) })
     }
     if (request.url === '/workspace' && request.method === 'GET') {
       try {
@@ -275,6 +282,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
     if (request.url === '/command-approvals' && request.method === 'GET') {
       return json(response, 200, runTimeRemaining() > 0 ? approvals.owner.pending() : [])
     }
+    if (request.url === '/jobs' && request.method === 'GET') return json(response, 200, jobs.owner.list(0, 64))
     if (request.url === '/grants' && request.method === 'GET') {
       try {
         return json(response, 200, store?.listGrants() ?? [])
@@ -282,10 +290,26 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
         return json(response, 500, { error: 'AUTH_UNAVAILABLE' })
       }
     }
-    if (request.method === 'POST' && ['/mode', '/approve', '/deny', '/revoke', '/workspace', '/command-decide'].includes(request.url)) {
+    if (request.method === 'POST' && ['/mode', '/approve', '/deny', '/revoke', '/workspace', '/command-decide',
+      '/jobs-toggle', '/job-stop'].includes(request.url)) {
       try {
         const input = await body(request)
         if (stopping || response.destroyed) return
+        if (request.url === '/jobs-toggle' && typeof input.enabled === 'boolean' && runTimeRemaining() > 0) {
+          runWindow.jobsEnabled = input.enabled
+          if (!input.enabled) {
+            approvals.owner.clearTool('start_job')
+            void jobs.stopAll()
+          }
+          store.activity.record(input.enabled ? 'jobs_enable' : 'jobs_disable', 'success')
+          return response.writeHead(204).end()
+        }
+        if (request.url === '/job-stop') {
+          const job = jobs.owner.stop(input.id)
+          if (!job) return json(response, 404, { error: 'JOB_UNKNOWN' })
+          store.activity.record('job_stop_local', 'success')
+          return json(response, 200, job)
+        }
         if (request.url === '/workspace') {
           try {
             if (input.path !== null && (typeof input.path !== 'string' || !isAbsolute(input.path))) {
@@ -340,11 +364,11 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
             const clearing = setMode('run')
             const generation = modeRevision
             const timer = setTimeout(() => {
-              if (runWindow?.generation === generation) cancelGrant(grant.grantId)
+              if (runWindow?.generation === generation) endRunForGrant(grant.grantId)
             }, duration)
             timer.unref()
             runWindow = { grantId: grant.grantId, expiresAt: Date.now() + duration,
-              deadline: performance.now() + duration, generation, timer }
+              deadline: performance.now() + duration, generation, timer, jobsEnabled: false }
             await clearing
           } else await setMode(input.mode)
           store.activity.record('mode_' + input.mode, 'success')
@@ -463,20 +487,24 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
       if (signal.aborted) return
       const publicationEnabled = state.mode === 'edit' && canPublishIn(selected)
       const binding = () => commandBinding(grant)
+      const jobsEnabled = () => Boolean(binding() && runWindow.jobsEnabled)
+      function consume(current, id, action) {
+        try {
+          return approvals.client.consume(current, id, action)
+        } catch (error) {
+          if (error instanceof TypeError) return false
+          throw error
+        }
+      }
       const commands = {
-        client: approvals.client, binding,
+        client: approvals.client, binding, jobsEnabled,
         async execute(action, id, executionSignal) {
           const current = binding()
           if (!current) return { code: 'RUN_REQUIRED' }
           if (foregroundRunning) return { code: 'COMMAND_BUSY' }
           const remaining = current.expiresAt - Date.now()
           if (remaining <= 0 || executionSignal.aborted) return { code: 'RUN_REQUIRED' }
-          try {
-            if (!approvals.client.consume(current, id, action)) return { code: 'APPROVAL_REJECTED' }
-          } catch (error) {
-            if (error instanceof TypeError) return { code: 'APPROVAL_REJECTED' }
-            throw error
-          }
+          if (!consume(current, id, action)) return { code: 'APPROVAL_REJECTED' }
           foregroundRunning = true
           try {
             response.setTimeout(Math.max(10_000, Math.min(action.timeoutMs, remaining) + 2000))
@@ -486,6 +514,15 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
             foregroundRunning = false
           }
         },
+        startJob(action, id, executionSignal) {
+          const current = binding()
+          if (!current || executionSignal.aborted) return { code: 'RUN_REQUIRED' }
+          if (!runWindow.jobsEnabled) return { code: 'JOBS_DISABLED' }
+          return jobs.start(current, selected, action, () => consume(current, id, action))
+        },
+        jobStatus: (id, cursor) => jobs.status(grant, id, cursor),
+        listJobs: (offset, limit) => jobs.list(grant, offset, limit),
+        stopJob: id => jobs.stop(grant, id),
       }
       return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation,
         publicationEnabled, commands)(request, response)
@@ -532,7 +569,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
       closing ??= (async () => {
         stopping = true
         try {
-          const results = await Promise.allSettled([setMode('off'), close(control), close(mcp)])
+          const results = await Promise.allSettled([setMode('off'), jobs.stopAll(), close(control), close(mcp)])
           // The transport can unwind before a canceled tool finishes native cleanup.
           await Promise.allSettled([...pendingHttpHandlers, ...pendingWorkspaceOperations])
           store.close()

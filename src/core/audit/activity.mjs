@@ -5,6 +5,7 @@ const operations = new Set([
   'read_file', 'read_files', 'write_file', 'write_files', 'edit_file',
   'get_file_info', 'list_directory', 'search_files',
   'mode_run', 'request_approval', 'approval_status', 'command_approve', 'command_deny', 'execute_command',
+  'jobs_enable', 'jobs_disable', 'job_stop_local', 'start_job', 'stop_job', 'job_status', 'list_jobs',
 ])
 const outcomes = new Set(['success', 'denied', 'failed', 'partial'])
 

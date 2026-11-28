@@ -387,6 +387,120 @@ test('loopback command approval requires a timed owner Run grant and exact local
   }
 })
 
+test('background jobs require separate opt-in and exact approval, with scoped monitoring and cancellation', { timeout: 10000 }, async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-loopback-jobs-')
+  const state = join(directory, 'state')
+  const workspace = join(directory, 'workspace')
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(workspace)
+  const clientId = 'job-consent-fixture'
+  const service = await startLocalAlpha(state, {
+    workspace, client: { client_id: clientId, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' },
+  })
+  t.after(async () => {
+    await service.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const socket = service.controlSocketPath
+  const headers = { authorization: service.controlAuthorization }
+  const owner = (path, payload) => control(socket, path, payload === undefined ? { headers } : {
+    headers, method: 'POST', body: JSON.stringify(payload),
+  })
+  assert.equal((await owner('/mode', { mode: 'edit' })).status, 204)
+  const pair = () => pairSyntheticClient({ mcpUrl: service.mcpUrl, clientId,
+    decide: async pairing => (await owner('/approve', pairing)).status === 204,
+  })
+  const authorization = await pair()
+  const [{ grantId }] = JSON.parse((await owner('/grants')).body)
+  const { client } = await connectHarness({ url: service.mcpUrl, authorization })
+  const other = await connectHarness({ url: service.mcpUrl, authorization: await pair() })
+  try {
+    const call = (name, args) => client.callTool({ name, arguments: args })
+    const command = 'printf running; /bin/sleep 4; printf unexpected > late.txt'
+    const action = { tool: 'start_job', command }
+    const request = async () => {
+      const { structuredContent } = await call('request_approval', action)
+      assert.equal(structuredContent.code, 'APPROVAL_REQUIRED')
+      return structuredContent.id
+    }
+    const execute = id => ({ command, approval_id: id })
+    const lookup = async (id, predicate) => {
+      const deadline = performance.now() + 1500
+      do {
+        const { structuredContent } = await call('job_status', { id })
+        if (predicate(structuredContent)) return structuredContent
+        await delay(10)
+      } while (performance.now() < deadline)
+      throw new Error('Fixture job did not reach the expected state')
+    }
+    assert.equal((await owner('/jobs-toggle', { enabled: true })).status, 409)
+    assert.equal((await owner('/mode', { mode: 'run', grantId })).status, 204)
+    assert.equal((await call('request_approval', action)).structuredContent.code, 'JOBS_DISABLED')
+    assert.equal((await owner('/jobs-toggle', { enabled: true })).status, 204)
+    const obsolete = await request()
+    assert.equal((await owner('/command-decide', { id: obsolete, approved: true })).status, 204)
+    assert.equal((await owner('/jobs-toggle', { enabled: false })).status, 204)
+    assert.equal((await owner('/jobs-toggle', { enabled: true })).status, 204)
+    assert.equal((await call('start_job', execute(obsolete))).structuredContent.code, 'APPROVAL_REJECTED')
+    const approval = await request()
+    assert.equal((await call('start_job', execute(approval))).structuredContent.code, 'APPROVAL_REJECTED')
+    assert.equal((await owner('/command-decide', { id: approval, approved: true })).status, 204)
+    const started = (await call('start_job', execute(approval))).structuredContent.job
+    assert.equal(started.state, 'running')
+    assert.equal((await call('start_job', execute(approval))).structuredContent.code, 'APPROVAL_REJECTED')
+    const active = await lookup(started.id, status => status.output?.length > 0)
+    assert.deepEqual(active.output, [{ stream: 'stdout', text: 'running' }])
+    assert.equal((await call('list_jobs', {})).structuredContent.jobs[0].id, started.id)
+    assert.equal((await other.client.callTool({ name: 'job_status', arguments: { id: started.id } }))
+      .structuredContent.code, 'JOB_UNKNOWN')
+    assert.equal((await other.client.callTool({ name: 'stop_job', arguments: { id: started.id } }))
+      .structuredContent.code, 'JOB_UNKNOWN')
+    assert.deepEqual((await other.client.callTool({ name: 'list_jobs', arguments: {} })).structuredContent.jobs, [])
+    assert.equal(JSON.parse((await owner('/jobs')).body).jobs[0].id, started.id)
+    assert.equal((await fetch(new URL('/jobs', service.mcpUrl), { headers: { authorization } })).status, 404)
+    assert.equal((await call('stop_job', { id: started.id })).structuredContent.state, 'stopping')
+    assert.equal((await lookup(started.id, status => status.state === 'canceled')).exitCode, 137)
+    const second = await request()
+    assert.equal((await owner('/command-decide', { id: second, approved: true })).status, 204)
+    const activeAtPause = (await call('start_job', execute(second))).structuredContent.job
+    await lookup(activeAtPause.id, status => status.output?.length > 0)
+    assert.equal((await owner('/mode', { mode: 'review' })).status, 204)
+    assert.equal((await call('stop_job', { id: activeAtPause.id })).structuredContent.code, 'POLICY_DENIED')
+    assert.equal((await owner('/job-stop', { id: activeAtPause.id })).status, 200)
+    await lookup(activeAtPause.id, status => status.state === 'canceled')
+    assert.deepEqual(await readdir(workspace), [])
+    assert.equal((await owner('/activity')).body.includes(command), false)
+
+    assert.equal((await owner('/mode', { mode: 'run', grantId })).status, 204)
+    assert.equal(JSON.parse((await owner('/status')).body).jobsEnabled, false)
+    assert.equal((await owner('/jobs-toggle', { enabled: true })).status, 204)
+    const last = await request()
+    assert.equal((await owner('/command-decide', { id: last, approved: true })).status, 204)
+    let workerClose
+    const originalSpawn = spawn
+    const intercept = t.mock.method(childProcess, 'spawn', (executable, args, options) => {
+      const child = originalSpawn(executable, args, options)
+      if (args[0] === 'execute') workerClose = once(child, 'close')
+      return child
+    })
+    syncBuiltinESMExports()
+    try {
+      const job = (await call('start_job', execute(last))).structuredContent.job
+      await lookup(job.id, status => status.output?.length > 0)
+      let workerSettled = false
+      void workerClose.then(() => { workerSettled = true })
+      await service.close()
+      assert.equal(workerSettled, true)
+      assert.deepEqual(await workerClose, [137, null])
+    } finally {
+      intercept.mock.restore()
+      syncBuiltinESMExports()
+    }
+  } finally {
+    await Promise.all([client.close(), other.client.close()])
+  }
+})
+
 test('the standard local alpha permits edit previews and refuses file publication', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-publication-gate-')
   const state = join(directory, 'state')

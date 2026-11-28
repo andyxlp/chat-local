@@ -59,7 +59,7 @@ export function createCommandApprovals({ now = Date.now, monotonic = () => perfo
         const ttl = Math.min(lifetimeMs, grantExpiry - time)
         const id = randomBytes(24).toString('hex')
         if (requests.has(id)) throw new Error('Approval ID could not be allocated')
-        const entry = { id, clientId, grantId, workspaceId, generation, action, digest: digest(action),
+        const entry = { id, clientId, grantId, workspaceId, generation, tool: action.tool, action, digest: digest(action),
           expiresAt: time + ttl, deadline: monotonic() + ttl, status: 'pending' }
         requests.set(id, entry)
         return publicStatus(entry)
@@ -96,6 +96,9 @@ export function createCommandApprovals({ now = Date.now, monotonic = () => perfo
       },
       revoke(grantId) {
         for (const [id, entry] of requests) if (entry.grantId === grantId) requests.delete(id)
+      },
+      clearTool(tool) {
+        for (const [id, entry] of requests) if (entry.tool === tool) requests.delete(id)
       },
       clear() { requests.clear() },
     },

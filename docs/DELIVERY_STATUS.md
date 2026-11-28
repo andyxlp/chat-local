@@ -30,7 +30,7 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 | Specification/handoff | COMPLETE (documentation only) | README, AGENTS, linked docs and reference snapshot |
 | 0 Discovery/baseline | PASS (G0, synthetic scope) | See evidence below |
 | 1 Secure foundation | PASS (G1, enabled standard loopback controls) | Independent preliminary verdicts below. Ordinary file publication and in-place replacement remain gated and open for release. |
-| 2 Execution/parity | IN PROGRESS | Exact owner-approved foreground execution over loopback. Background jobs, Git, and fetch pending. |
+| 2 Execution/parity | IN PROGRESS | Exact owner-approved foreground execution and opt-in background jobs over loopback. Git and fetch pending. |
 | 3 Connectivity | NOT STARTED | — |
 | 4 Desktop | NOT STARTED | — |
 | 5 Interop/enhancements | NOT STARTED | — |
@@ -600,6 +600,8 @@ Remaining release evidence includes commit-time containment, replacement and nes
 
 - 2026-11-29 · partial F10–F13/F30/S06/S11/S16/T06/T11 · baseline `461ba7d`. The in-memory registry admits jobs only after the caller's authorization callback accepts, caps running and stopping records at four per client and eight total, and retains up to 64 records. It scopes visibility to the initiating client, OAuth grant and workspace. Output pages retain up to 256 KiB and 128 frames total. The registry exposes `stopping` until the worker reports its actual final outcome and keeps revoked jobs counted until they settle. The registry uses the same native supervisor as foreground execution. The daemon does not expose jobs yet.
 - `npm test` (67/67) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The registry tests cover authorization, isolation, cursor progression, caps and cancellation. The native fixture reads output while a synthetic job is active and confirms that the next cursor picks up stderr after completion. Daemon controls, approval retry, shutdown with active jobs, and hosted behavior remain unverified.
+- 2026-11-29 · partial F10–F13/F28/F30/S06/S11/S13/S16/S17/T06/T10/T11 · baseline `d8be3d9`. The standard loopback daemon exposes `start_job`, `job_status`, `list_jobs`, and `stop_job`. The owner must explicitly opt in for each Run window and separately approve the exact job. Mode changes, revocation, and shutdown cancel tracked jobs. Closing the original MCP response does not cancel a started job. The private Unix interface exposes metadata and owner cancellation, with command text excluded from activity history.
+- The loopback regression first found the owner job toggle absent. It now verifies default denial, invalidation of an old approval after disabling jobs, one-time launch, streaming output via polling, grant isolation for listing/status/stop, owner cancellation after a Review change, and daemon shutdown waiting for the native worker to close. `npm test` (68/68) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Hosted jobs and abrupt daemon-loss behavior remain unverified.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.

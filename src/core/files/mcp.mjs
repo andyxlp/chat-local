@@ -41,9 +41,10 @@ const commandFields = {
   command: { type: 'string', minLength: 1, maxLength: 8192 },
   timeout_ms: { type: 'integer', minimum: 1, maximum: 600_000 },
 }
+const jobFields = { ...commandFields, timeout_ms: { ...commandFields.timeout_ms, maximum: 3_600_000 } }
 const approvalId = { type: 'string', pattern: '^[a-f0-9]{48}$' }
 const commandAction = (workspace, args, tool) => ({
-  tool, command: args.command, cwd: workspace.canonicalPath, timeoutMs: args.timeout_ms ?? 120_000,
+  tool, command: args.command, cwd: workspace.canonicalPath, timeoutMs: args.timeout_ms ?? (tool === 'start_job' ? 3_600_000 : 120_000),
 })
 // The SDK compiles each schema object. Keep the validators independent of request policy state.
 const inputSchemas = {
@@ -63,10 +64,14 @@ const inputSchemas = {
   }, ['path', 'expected_sha256', 'old_text', 'new_text']),
   request_approval: schema({
     tool: { enum: ['execute_command', 'start_job'] },
-    ...commandFields,
+    ...jobFields,
   }, ['tool', 'command']),
   approval_status: schema({ id: approvalId }),
   execute_command: schema({ ...commandFields, approval_id: approvalId }, ['command', 'approval_id']),
+  start_job: schema({ ...jobFields, approval_id: approvalId }, ['command', 'approval_id']),
+  job_status: schema({ id: approvalId, cursor: { type: 'integer', minimum: 0, maximum: 128 } }, ['id']),
+  stop_job: schema({ id: approvalId }),
+  list_jobs: schema({ offset: { ...pageFields.offset, maximum: 64 }, limit: { ...pageFields.limit, maximum: 64 } }, []),
 }
 const result = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data })
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value))
@@ -208,11 +213,12 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       inputSchema: inputSchemas.request_approval, annotations: { readOnlyHint: false },
     }, 'write', async (args, signal) => {
       if (!commands.binding()) return failure('RUN_REQUIRED')
-      if (args.tool === 'start_job') return failure('JOBS_DISABLED')
+      if (args.tool === 'start_job' && !commands.jobsEnabled()) return failure('JOBS_DISABLED')
       await workspace.info('.', signal)
       signal.throwIfAborted()
       const binding = commands.binding()
       if (!binding) return failure('RUN_REQUIRED')
+      if (args.tool === 'start_job' && !commands.jobsEnabled()) return failure('JOBS_DISABLED')
       try {
         const request = commands.client.request(binding, commandAction(workspace, args, args.tool))
         if (request.code) return failure(request.code)
@@ -248,6 +254,36 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
         return failure('COMMAND_UNAVAILABLE')
       }
     }, 610_000)
+    register('start_job', {
+      description: 'Start one locally approved background job with the owner’s macOS account permissions.',
+      inputSchema: inputSchemas.start_job, annotations: { readOnlyHint: false, destructiveHint: true },
+    }, 'write', async (args, signal) => {
+      if (!commands.binding()) return failure('RUN_REQUIRED')
+      if (!commands.jobsEnabled()) return failure('JOBS_DISABLED')
+      await workspace.info('.', signal)
+      signal.throwIfAborted()
+      const started = commands.startJob(commandAction(workspace, args, 'start_job'), args.approval_id, signal)
+      return started.code ? failure(started.code) : result(started)
+    })
+    register('job_status', {
+      description: 'Read the state and one page of output for your own background job.',
+      inputSchema: inputSchemas.job_status, annotations: { readOnlyHint: true },
+    }, 'read', ({ id, cursor }) => {
+      const status = commands.jobStatus(id, cursor)
+      if (!status) return failure('JOB_UNKNOWN')
+      return status.code ? failure(status.code) : result(status)
+    })
+    register('list_jobs', {
+      description: 'List the background jobs belonging to this grant and workspace.',
+      inputSchema: inputSchemas.list_jobs, annotations: { readOnlyHint: true },
+    }, 'read', ({ offset, limit }) => result(commands.listJobs(offset, limit)))
+    register('stop_job', {
+      description: 'Request cancellation of your own tracked job and return its current state.',
+      inputSchema: inputSchemas.stop_job, annotations: { readOnlyHint: false, destructiveHint: true },
+    }, 'write', ({ id }) => {
+      const stopped = commands.stopJob(id)
+      return stopped ? result(stopped) : failure('JOB_UNKNOWN')
+    })
     register('read_file', {
       description: 'Read a bounded UTF-8 or BOM-marked UTF-16 file with optional line or byte range.',
       inputSchema: inputSchemas.read_file, annotations: { readOnlyHint: true },

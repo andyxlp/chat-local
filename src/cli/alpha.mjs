@@ -65,7 +65,7 @@ try {
   process.exit(1)
 }
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
-const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, mode run GRANT, command-approvals, command-approve REQUEST, command-deny REQUEST, workspace [ABSOLUTE_PATH|--clear], approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
+const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, mode run GRANT, command-approvals, command-approve REQUEST, command-deny REQUEST, jobs, jobs-on, jobs-off, job-stop JOB, workspace [ABSOLUTE_PATH|--clear], approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
 let stopping = false
 function stop(exitCode) {
   if (stopping) return
@@ -94,7 +94,7 @@ try {
     const [command, first, second] = line.trim().split(/\s+/)
     if (command === 'quit') break
     try {
-      if (['status', 'pairings', 'grants', 'activity'].includes(command)) console.log(await control('/' + command))
+      if (['status', 'pairings', 'grants', 'activity', 'jobs'].includes(command)) console.log(await control('/' + command))
       else if (command === 'diagnostics') {
         const preview = JSON.parse(await control('/diagnostics'))
         console.log(JSON.stringify(preview, null, 2))
@@ -109,6 +109,10 @@ try {
         console.log(await control('/command-approvals'))
       } else if (command === 'command-approve' || command === 'command-deny') {
         console.log(await control('/command-decide', { id: first, approved: command === 'command-approve' }))
+      } else if (command === 'jobs-on' || command === 'jobs-off') {
+        console.log(await control('/jobs-toggle', { enabled: command === 'jobs-on' }))
+      } else if (command === 'job-stop') {
+        console.log(await control('/job-stop', { id: first }))
       }
       else if (command === 'approve' || command === 'deny') {
         console.log(await control('/' + command, { id: first, code: second }))
