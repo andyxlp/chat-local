@@ -536,6 +536,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F03/S08/S10/T08/T10/T17 · `feature/chatlocal-v1`, baseline `9f103fe`. A native fixture pauses ChatLocal after staging and publishes an owner file at the intended destination. It asserts a conflict, preserves the owner's inode, mode, modification time and bytes, and verifies cleanup of ChatLocal's stage. The authenticated loopback test also compares the winning client response and its hash to the bytes on disk after two concurrent writes.
 - `npm test` (52/52) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This check covers exclusive creation after the destination becomes occupied. Expected-version in-place replacement remains open.
 
+### Report the native size limit for approved file reads
+
+- 2026-11-28 · partial F01/F02/F08/S08/S09/S16/T08/T17 · `feature/chatlocal-v1`, baseline `e5d5c18`. A file above 256 KiB returns `LIMIT_EXCEEDED` after checking the named file, parent, approved root, and private state identities. This applies to single reads, ranges, and per-item batch failures. Protected names and symlinks still return `FILE_UNAVAILABLE`.
+- The authenticated regression first returned `FILE_UNAVAILABLE` for an approved oversized file. It now checks the limit response, generic denial for a protected file and symlink, and successful reading of a later small item in the same batch. `npm test` (52/52) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Large-file chunking remains pending.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

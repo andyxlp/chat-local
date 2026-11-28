@@ -29,6 +29,7 @@ const ranges = {
 const failure = code => ({ isError: true, content: [{ type: 'text', text: code }], structuredContent: { code } })
 function fileFailureCode(error) {
   if (error instanceof WorkspaceConflict) return 'VERSION_CONFLICT'
+  if (error instanceof WorkspaceLimit) return 'LIMIT_EXCEEDED'
   if (error instanceof WorkspaceOutcomeUnknown) return 'OUTCOME_UNKNOWN'
   return 'FILE_UNAVAILABLE'
 }
@@ -179,7 +180,6 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
         record('failed')
         if (error instanceof TextEncodingError) return failure('INVALID_TEXT_ENCODING')
         if (error instanceof RangeError) return failure('INVALID_RANGE')
-        if (error instanceof WorkspaceLimit) return failure('LIMIT_EXCEEDED')
         return failure(fileFailureCode(error))
       }
     }))
@@ -217,7 +217,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
           file = { content, ...metadata }
         } catch (error) {
           signal.throwIfAborted()
-          file = error instanceof TextEncodingError ? invalidText : { code: 'FILE_UNAVAILABLE' }
+          file = error instanceof TextEncodingError ? invalidText : { code: fileFailureCode(error) }
         }
         const bytes = jsonBytes(file)
         if (bytes > remaining + statusBytes) {

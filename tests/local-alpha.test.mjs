@@ -933,6 +933,17 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await call('get_file_info', { path: 'notes/large.dat' })).structuredContent.size, oversizedFile.length)
   assert.equal((await call('get_file_info', { path: 'notes/large.dat', include_sha256: true }))
     .structuredContent.code, 'LIMIT_EXCEEDED')
+  await writeFile(join(workspace, 'notes', 'large.pem'), oversizedFile)
+  await symlink('large.dat', join(workspace, 'notes', 'large-alias.dat'))
+  assert.deepEqual((await call('read_file', { path: 'notes/large.dat', offset: 0, limit: 8 })).structuredContent,
+    { code: 'LIMIT_EXCEEDED' })
+  const oversizedBatch = await call('read_files', { paths: [
+    'notes/large.dat', 'notes/large.pem', 'notes/large-alias.dat', 'sample.txt',
+  ] })
+  assert.deepEqual(oversizedBatch.structuredContent.files.slice(0, 3), [
+    { code: 'LIMIT_EXCEEDED' }, { code: 'FILE_UNAVAILABLE' }, { code: 'FILE_UNAVAILABLE' },
+  ])
+  assert.equal(oversizedBatch.structuredContent.files[3].content, 'local fixture')
   for (const path of ['notes', 'link.txt', 'hardlink.txt', 'notes/credentials.txt', 'notes/pipe.txt']) {
     assert.equal((await call('get_file_info', { path, include_sha256: true })).structuredContent.code,
       'FILE_UNAVAILABLE')

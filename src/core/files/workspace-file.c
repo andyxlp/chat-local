@@ -283,7 +283,9 @@ int main(int argc, char **argv) {
         if (fd < 0 || fstat(fd, &before) || !S_ISREG(before.st_mode) ||
             before.st_ino != listed.st_ino || before.st_dev != listed.st_dev || before.st_nlink != 1) return 1;
         if (before.st_size > LIMIT) {
-            return fingerprint && same_root(rootfd, root, &approved) &&
+            return !fstatat(dir, name, &listed, AT_SYMLINK_NOFOLLOW) &&
+                listed.st_ino == before.st_ino && listed.st_dev == before.st_dev &&
+                listed.st_nlink == 1 && listed.st_size > LIMIT && same_root(rootfd, root, &approved) &&
                 same_directory(rootfd, parent_path, approved.st_dev, dir) &&
                 same_private_state(stage, staging, &staging_identity) ? 3 : 1;
         }

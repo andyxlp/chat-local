@@ -44,7 +44,7 @@ Reads, listings, metadata, and search accept nested relative paths. Filenames su
 
 Use `get_file_info` with `path: "."` for metadata on the approved workspace root. Metadata includes `created` and `modified` as Unix seconds. For an approved regular file up to 256 KiB, `include_sha256: true` adds a hash of the original bytes, including for binary files. Omit the flag for directories or larger files.
 
-`read_files` returns a result for each requested path in input order. If an item would exceed the batch's 128 KiB structured result budget, that item returns `LIMIT_EXCEEDED` and smaller items can still fit. Use `read_file` with a byte or line range for an individual item that does not fit.
+`read_files` returns a result for each requested path in input order. If an item would exceed the batch's 128 KiB structured result budget, that item returns `LIMIT_EXCEEDED` and smaller items can still fit. Use `read_file` with a byte or line range for an individual item that does not fit the batch. Files larger than 256 KiB return `LIMIT_EXCEEDED` even when requesting a range. `get_file_info` can report their size.
 
 `read_file` and `read_files` also accept a leading `./` or an absolute path that starts with the canonical workspace directory. ChatLocal strips that prefix and applies the same relative path checks. Use relative paths for other file tools.
 
