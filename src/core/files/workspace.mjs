@@ -106,29 +106,37 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
       let commitRequested = false
       let childError
       child.stdout.on('data', chunk => {
-        size += chunk.length
         if (creating) {
-          if (size > 22 || stagedInode) return child.kill()
           ready += chunk.toString('latin1')
+          if (ready.length > (stagedInode ? 2 : 22) || commitRequested) return child.kill()
           if (!ready.endsWith('\n')) return
-          const identity = /^R([1-9][0-9]{0,19})\n$/.exec(ready)
-          if (!identity) return child.kill()
-          stagedInode = identity[1]
-          if (stagingJournal) {
-            try {
-              stagingJournal.add(stagingName, stagedInode)
-              recorded = true
-            } catch (error) {
-              childError = error
-              return cancelCreate()
+          if (!stagedInode) {
+            const identity = /^S([1-9][0-9]{0,19})\n$/.exec(ready)
+            if (!identity) return child.kill()
+            stagedInode = identity[1]
+            ready = ''
+            if (stagingJournal) {
+              try {
+                stagingJournal.add(stagingName, stagedInode)
+                recorded = true
+              } catch (error) {
+                childError = error
+                return cancelCreate()
+              }
             }
+            if (signal?.aborted || Date.now() >= commitExpiresAt) return cancelCreate()
+            return child.stdin.write('J')
           }
+          if (ready !== 'R\n') return child.kill()
           if (!signal?.aborted && Date.now() < commitExpiresAt) {
             commitRequested = true
             child.stdin.end('C')
           } else cancelCreate()
-        } else if (size > limit) child.kill()
-        else chunks.push(chunk)
+        } else {
+          size += chunk.length
+          if (size > limit) child.kill()
+          else chunks.push(chunk)
+        }
       })
       child.stdin.on('error', () => child.kill())
       // Node can report cancellation before the process closes its streams.

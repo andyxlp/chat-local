@@ -33,8 +33,14 @@ async function withStagedCreate(t, verify) {
       once(child.stdout, 'data').then(([chunk]) => chunk.toString()),
       closed.then(() => 'helper closed'),
     ])
-    const identity = /^R([1-9][0-9]{0,19})\n$/.exec(ready)
+    const identity = /^S([1-9][0-9]{0,19})\n$/.exec(ready)
     assert.ok(identity, ready)
+    assert.equal((await lstat(join(state, stageName))).size, 0)
+    const prepared = once(child.stdout, 'data')
+    child.stdin.write('J')
+    assert.equal(await Promise.race([
+      prepared.then(([chunk]) => chunk.toString()), closed.then(() => 'helper closed'),
+    ]), 'R\n')
     await verify({
       root, state, closed, stageName,
       kill: () => child.kill('SIGKILL'),

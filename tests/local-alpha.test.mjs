@@ -113,9 +113,11 @@ test('an admitted create holds capacity through disconnect and daemon shutdown',
     mcpUrl: service.mcpUrl, clientId,
     decide: async pairing => (await post('/approve', pairing)).status === 204,
   })
+  const identified = Promise.withResolvers()
   const staged = Promise.withResolvers()
   const nativeClosed = Promise.withResolvers()
   const originalSpawn = spawn
+  let authorizeStaging
   let releaseClose
   const intercept = t.mock.method(childProcess, 'spawn', (command, args, options) => {
     const child = originalSpawn(command, args, options)
@@ -125,6 +127,13 @@ test('an admitted create holds capacity through disconnect and daemon shutdown',
         if (event !== 'close') return emit(event, ...values)
         releaseClose = () => emit(event, ...values)
         nativeClosed.resolve()
+        return true
+      }
+      const write = child.stdin.write.bind(child.stdin)
+      child.stdin.write = (chunk, ...options) => {
+        if (chunk !== 'J') return write(chunk, ...options)
+        authorizeStaging = () => write(chunk, ...options)
+        identified.resolve()
         return true
       }
       const end = child.stdin.end.bind(child.stdin)
@@ -151,15 +160,19 @@ test('an admitted create holds capacity through disconnect and daemon shutdown',
         params: { name: 'write_file', arguments: { path: 'pending.txt', content: 'synthetic' } },
       }),
     }).catch(error => error)
-    await staged.promise
+    await identified.promise
     const journal = new DatabaseSync(join(state, 'oauth.sqlite'), { readOnly: true })
     try {
       const entry = journal.prepare('SELECT name, inode FROM staged_writes').get()
       assert.match(entry.name, /^\.chatlocal-[a-f0-9]{24}$/)
-      assert.equal(entry.inode, String((await stat(join(state, entry.name), { bigint: true })).ino))
+      const emptyStage = await stat(join(state, entry.name), { bigint: true })
+      assert.equal(entry.inode, String(emptyStage.ino))
+      assert.equal(emptyStage.size, 0n)
     } finally {
       journal.close()
     }
+    authorizeStaging()
+    await staged.promise
     for (let slot = 0; slot < 3; slot++) uploads.push(await startIncompleteUpload(service.mcpUrl, { authorization }))
     await delay(50)
     assert.equal((await fetch(service.mcpUrl, { headers: { authorization } })).status, 429)

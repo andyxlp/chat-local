@@ -110,7 +110,7 @@ static int send_stage_identity(int fd) {
     struct stat staged;
     unsigned char ready[32];
     if (fstat(fd, &staged)) return 1;
-    int length = snprintf((char *)ready, sizeof(ready), "R%ju\n", (uintmax_t)staged.st_ino);
+    int length = snprintf((char *)ready, sizeof(ready), "S%ju\n", (uintmax_t)staged.st_ino);
     return length < 1 || (size_t)length >= sizeof(ready) || write_all(STDOUT_FILENO, ready, (size_t)length);
 }
 
@@ -125,11 +125,11 @@ static int read_exact(int fd, unsigned char *buffer, size_t size) {
     return 0;
 }
 
-static int wait_for_commit(void) {
+static int wait_for_confirmation(unsigned char expected) {
     struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
-    unsigned char commit;
+    unsigned char confirmation;
     return poll(&input, 1, 1000) == 1 && (input.revents & POLLIN) &&
-        !read_exact(STDIN_FILENO, &commit, 1) && commit == 'C';
+        !read_exact(STDIN_FILENO, &confirmation, 1) && confirmation == expected;
 }
 
 static int safe_name(const char *name) {
@@ -320,10 +320,11 @@ int main(int argc, char **argv) {
     if (!staging_name(temp)) return 1;
     int fd = openat(stage, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_EXLOCK | O_CLOEXEC, 0600);
     if (fd < 0) return 1;
-    // The daemon authorizes the rename only after staging and a fresh cancellation check.
-    int success = !write_all(fd, buffer, size) && !fsync(fd) &&
-        !send_stage_identity(fd) &&
-        wait_for_commit() &&
+    // Wait for the recovery record before writing bytes, then get separate permission to publish.
+    int success = !send_stage_identity(fd) && wait_for_confirmation('J') &&
+        same_named_stage(stage, temp, fd) && same_private_state(stage, staging, &staging_identity) &&
+        !write_all(fd, buffer, size) && !fsync(fd) &&
+        !write_all(STDOUT_FILENO, (const unsigned char *)"R\n", 2) && wait_for_confirmation('C') &&
         same_named_stage(stage, temp, fd) &&
         same_private_state(stage, staging, &staging_identity) && same_root(rootfd, root, &approved);
     int result = 1;
