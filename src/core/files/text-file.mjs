@@ -21,6 +21,9 @@ export function encodeWorkspaceText(value, { encoding = 'utf-8', bom = encoding 
   if (!signatures.has(encoding) || !value.isWellFormed() || value.includes('\0') || (encoding !== 'utf-8' && !bom)) {
     throw new TextEncodingError('Invalid or unsupported text encoding')
   }
+  if (!bom && value.startsWith('\ufeff')) {
+    throw new TextEncodingError('A literal leading U+FEFF requires a separate byte order mark')
+  }
   const content = Buffer.from(value, encoding === 'utf-8' ? 'utf8' : 'utf16le')
   if (encoding === 'utf-16be') content.swap16()
   const prefix = signatures.get(encoding)
@@ -28,7 +31,7 @@ export function encodeWorkspaceText(value, { encoding = 'utf-8', bom = encoding 
   if (utf32Signatures.some(signature => startsWith(bytes, signature))) {
     throw new TextEncodingError('Unsupported text encoding')
   }
-  return { bytes, metadata: fileMetadata(bytes, encoding, startsWith(bytes, prefix)) }
+  return { bytes, metadata: fileMetadata(bytes, encoding, Boolean(bom)) }
 }
 
 export function decodeWorkspaceText(bytes) {

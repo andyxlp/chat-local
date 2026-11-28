@@ -848,6 +848,26 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await call('write_file', {
     path: 'unmarked.txt', content: 'ambiguous', encoding: 'utf-16le', bom: false,
   })).structuredContent.code, 'INVALID_TEXT_ENCODING')
+  const leadingMarker = '\ufeffliteral text'
+  const ambiguousWrite = await call('write_file', { path: 'ambiguous-bom.txt', content: leadingMarker })
+  assert.equal(ambiguousWrite.structuredContent.code, 'INVALID_TEXT_ENCODING')
+  await assert.rejects(readFile(join(workspace, 'ambiguous-bom.txt')), { code: 'ENOENT' })
+  const ambiguousBatch = await call('write_files', { files: [
+    { path: 'bom-batch-first.txt', content: 'ordinary text' }, { path: 'bom-batch-second.txt', content: leadingMarker },
+  ] })
+  assert.equal(ambiguousBatch.structuredContent.code, 'INVALID_BATCH')
+  await assert.rejects(readFile(join(workspace, 'bom-batch-first.txt')), { code: 'ENOENT' })
+  const marked = await call('write_file', { path: 'literal-bom.txt', content: leadingMarker, bom: true })
+  const markedBytes = Buffer.from('\ufeff' + leadingMarker)
+  assert.equal(marked.structuredContent.sha256, createHash('sha256').update(markedBytes).digest('hex'))
+  assert.deepEqual(await readFile(join(workspace, 'literal-bom.txt')), markedBytes)
+  assert.equal((await call('read_file', { path: 'literal-bom.txt' })).content[0].text, leadingMarker)
+  const ambiguousPreview = await call('edit_file', {
+    path: 'sample.txt', old_text: 'local', new_text: '\ufefflocal', preview: true,
+    expected_sha256: createHash('sha256').update('local fixture').digest('hex'),
+  })
+  assert.equal(ambiguousPreview.structuredContent.code, 'INVALID_TEXT_ENCODING')
+  assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), 'local fixture')
   const tooWide = { path: 'too-wide.txt', content: 'x'.repeat(128 * 1024), encoding: 'utf-16le' }
   assert.equal((await call('write_files', { files: [
     { path: 'wide-preflight.txt', content: 'never written' }, tooWide,

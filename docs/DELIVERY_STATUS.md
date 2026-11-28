@@ -501,6 +501,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F07/S08/S09/S16/T08/T17 · `feature/chatlocal-v1`, baseline `a7d093b`. Search now considers approved entries already collected from a directory that hits the native listing cap. It reports `truncated: true` while retaining the existing traversal, depth, file and match limits.
 - The authenticated fixture previously ended pagination before returning any matches from a 1,024-child directory. It now returns a continuation and a match from that directory on the next page. The focused regression, `npm test` (51/51), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The scan remains bounded and offsets still describe a live view of the workspace.
 
+### Preserve literal leading BOM characters in text writes
+
+- 2026-11-28 · partial F01/F03/F04/F05/T17 · `feature/chatlocal-v1`, baseline `fe0b1d3`. ChatLocal rejects unmarked output beginning with literal `U+FEFF`, which would otherwise be interpreted as a byte order mark and stripped on read. Explicit `bom: true` marks the encoding separately and preserves the character. Edit previews still use the original file's encoding and marker policy.
+- The authenticated regression verifies refusal for an ambiguous create and preview, no partial write when batch preflight encounters the same ambiguity, and exact bytes, hash and readback for an explicitly marked file. `npm test` (51/51) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). In-place edit publication remains open.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
