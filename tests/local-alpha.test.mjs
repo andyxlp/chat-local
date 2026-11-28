@@ -851,6 +851,34 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.ok(batch[0].sha256)
   assert.equal(batch[1].code, 'VERSION_CONFLICT')
   assert.equal(await readFile(join(workspace, 'batch.txt'), 'utf8'), 'created')
+  const batchDeadline = new AbortController()
+  const originalTimeout = AbortSignal.timeout
+  const timeoutMock = t.mock.method(AbortSignal, 'timeout', delay =>
+    delay === 8000 ? batchDeadline.signal : originalTimeout(delay))
+  const originalSpawn = spawn
+  const spawnMock = t.mock.method(childProcess, 'spawn', (command, args, options) => {
+    if (args[0] === 'create' && args[7] === 'deadline-current.txt') {
+      queueMicrotask(() => batchDeadline.abort(new DOMException('Fixture deadline', 'TimeoutError')))
+    }
+    return originalSpawn(command, args, options)
+  })
+  syncBuiltinESMExports()
+  try {
+    const timedBatch = (await call('write_files', { files: [
+      { path: 'deadline-first.txt', content: 'already published' },
+      { path: 'deadline-current.txt', content: 'deadline during this write' },
+      { path: 'deadline-last.txt', content: 'must not run' },
+    ] })).structuredContent
+    assert.ok(timedBatch.files?.[0].sha256, JSON.stringify(timedBatch))
+    assert.deepEqual(timedBatch.files.slice(1), [{ code: 'OPERATION_TIMEOUT' }, { code: 'NOT_ATTEMPTED' }])
+    assert.equal(await readFile(join(workspace, 'deadline-first.txt'), 'utf8'), 'already published')
+    await assert.rejects(readFile(join(workspace, 'deadline-current.txt')), { code: 'ENOENT' })
+    await assert.rejects(readFile(join(workspace, 'deadline-last.txt')), { code: 'ENOENT' })
+  } finally {
+    timeoutMock.mock.restore()
+    spawnMock.mock.restore()
+    syncBuiltinESMExports()
+  }
   assert.equal((await call('list_directory', { limit: 1 })).structuredContent.next_offset, 1)
   assert.equal((await post('/mode', { mode: 'review' })).status, 204)
   assert.equal((await call('write_file', { path: 'review.txt', content: 'denied' })).structuredContent.code,

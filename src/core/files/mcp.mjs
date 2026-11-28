@@ -137,7 +137,9 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
         const signal = AbortSignal.any(signals)
         signal.throwIfAborted()
         const outcome = await operation(args, signal)
-        signal.throwIfAborted()
+        // Preserve known outcomes after a work deadline while still enforcing the access boundary.
+        accessSignal.throwIfAborted()
+        extra.signal?.throwIfAborted()
         if (Date.now() >= grant.expiresAt) {
           record('denied')
           return failure('REVOKED')
@@ -232,12 +234,17 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       }
       const outcomes = []
       for (const { file, encoded } of prepared) {
-        signal.throwIfAborted()
+        if (signal.aborted) {
+          outcomes.push({ code: 'NOT_ATTEMPTED' })
+          continue
+        }
         try {
           const response = await write(workspace, file, signal, grant.expiresAt, encoded)
           outcomes.push(response.structuredContent)
         } catch (error) {
-          outcomes.push({ code: fileFailureCode(error) })
+          const code = fileFailureCode(error)
+          outcomes.push({ code: code === 'FILE_UNAVAILABLE' && signal.reason?.name === 'TimeoutError'
+            ? 'OPERATION_TIMEOUT' : code })
         }
       }
       return result({ files: outcomes })

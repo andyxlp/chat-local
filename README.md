@@ -46,6 +46,8 @@ For an edit preview, obtain `sha256` from `read_file` and call `edit_file` with 
 
 If a create returns `OUTCOME_UNKNOWN` or the connection drops before a result arrives, check the destination and its SHA-256 before deciding whether to retry. For a batch, check each unconfirmed destination separately.
 
+When a batch reaches its work deadline, its response preserves completed results in input order. `OPERATION_TIMEOUT` marks an interrupted item whose create did not publish. `NOT_ATTEMPTED` marks items skipped after the deadline.
+
 The alpha binds only to loopback. Keep it there until the security gates pass.
 
 ## Provenance

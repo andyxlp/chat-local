@@ -366,6 +366,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S16/R08/T06 · `feature/chatlocal-v1`, baseline `14f7b70`. MCP admission counts a request until its response has closed and its workspace operations have settled. Disconnect still cancels immediately. A client cannot reclaim its slot while its native file operation is still cleaning up.
 - The loopback fixture fills one approved client's four slots with one native create and three incomplete uploads. It disconnects the create while holding the native completion notification. The next request previously reached MCP and received 405. It now receives 429. The fixture still verifies that shutdown waits for the operation and retains the lease during cleanup. The focused test, `npm test` (36/36), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Sustained load and real connector behavior remain unverified.
 
+### Preserve batch results at the work deadline
+
+- 2026-11-28 · partial F04/S06/S16/R08/T17 · `feature/chatlocal-v1`, baseline `39b5050`. When a write batch reaches its work deadline, the response preserves confirmed results, distinguishes the interrupted item, and identifies later items that never ran. An unconfirmed commit keeps `OUTCOME_UNKNOWN`. Access cancellation and grant expiry still gate the response.
+- The authenticated loopback regression injects a deadline during the second native create in a three-file batch. The old response discarded the earlier result with `FILE_UNAVAILABLE`. The new response contains the first file's hash, `OPERATION_TIMEOUT` for the interrupted file, and `NOT_ATTEMPTED` for the last file. The fixture verifies the first file's bytes and both other paths are absent. The focused test, `npm test` (36/36), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The test injects the deadline and uses the real loopback listener and file helper.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
