@@ -36,6 +36,23 @@ const pageFields = {
   offset: { type: 'integer', minimum: 0, maximum: 1024 },
   limit: { type: 'integer', minimum: 1, maximum: 100 },
 }
+// The SDK compiles each schema object. Keep the validators independent of request policy state.
+const inputSchemas = {
+  get_current_project: schema({}),
+  read_file: schema({ path, ...ranges }, ['path']),
+  read_files: schema({ paths: array(path) }),
+  list_directory: schema({ path, ...pageFields }, []),
+  get_file_info: schema({ path, include_sha256: { type: 'boolean' } }, ['path']),
+  search_files: schema({ path, query: { type: 'string', minLength: 1, maxLength: 256 }, ...pageFields }, ['query']),
+  write_file: schema(writeFields, requiredWriteFields),
+  write_files: schema({ files: array({
+    type: 'object', additionalProperties: false, required: requiredWriteFields, properties: writeFields,
+  }) }),
+  edit_file: schema({
+    path, expected_sha256, old_text: { ...text, minLength: 1 }, new_text: text,
+    preview: { type: 'boolean' },
+  }, ['path', 'expected_sha256', 'old_text', 'new_text']),
+}
 const result = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data })
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value))
 const instructions = [
@@ -166,11 +183,11 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
     }))
     register('get_current_project', {
       description: 'Return the opaque identifier for the approved current workspace.',
-      inputSchema: schema({}), annotations: { readOnlyHint: true },
+      inputSchema: inputSchemas.get_current_project, annotations: { readOnlyHint: true },
     }, 'read', () => result({ workspaceId: workspace.id }))
     register('read_file', {
       description: 'Read a bounded UTF-8 or BOM-marked UTF-16 file with optional line or byte range.',
-      inputSchema: schema({ path, ...ranges }, ['path']), annotations: { readOnlyHint: true },
+      inputSchema: inputSchemas.read_file, annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => {
       const file = decodeWorkspaceText(await workspace.read(args.path, signal))
       const content = selectRange(file, args)
@@ -179,7 +196,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
     })
     register('read_files', {
       description: 'Read a bounded batch of approved text files. Results follow input order.',
-      inputSchema: schema({ paths: array(path) }), annotations: { readOnlyHint: true },
+      inputSchema: inputSchemas.read_files, annotations: { readOnlyHint: true },
     }, 'read', async ({ paths }, signal) => {
       const invalidText = { code: 'INVALID_TEXT_ENCODING' }
       const limited = { code: 'LIMIT_EXCEEDED' }
@@ -210,31 +227,29 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
     })
     register('list_directory', {
       description: 'List approved entries with pagination and report any scan limit.',
-      inputSchema: schema({ path, ...pageFields }, []), annotations: { readOnlyHint: true },
+      inputSchema: inputSchemas.list_directory, annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => {
       const { entries, truncated } = await workspace.list(args.path === '.' ? '' : (args.path ?? ''), signal)
       return result({ ...page(entries, args), truncated })
     })
     register('get_file_info', {
       description: 'Return approved metadata. Use . for the workspace root. Request include_sha256 for a regular file up to 256 KiB.',
-      inputSchema: schema({ path, include_sha256: { type: 'boolean' } }, ['path']),
+      inputSchema: inputSchemas.get_file_info,
       annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => result(await workspace.info(args.path, signal, args.include_sha256)))
     register('search_files', {
       description: 'Search approved text for a literal query with bounded recursive traversal.',
-      inputSchema: schema({ path, query: { type: 'string', minLength: 1, maxLength: 256 }, ...pageFields }, ['query']),
+      inputSchema: inputSchemas.search_files,
       annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => result(await search(workspace, args, signal)))
     register('write_file', {
       description: 'Create a new UTF-8 or BOM-marked UTF-16 file. Existing paths require a matching hash and supported replacement.',
-      inputSchema: schema(writeFields, requiredWriteFields),
+      inputSchema: inputSchemas.write_file,
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', (args, signal) => write(workspace, args, signal, grant.expiresAt))
     register('write_files', {
       description: 'Create multiple files after preflight. Returns per-file outcomes and can partially succeed.',
-      inputSchema: schema({ files: array({
-        type: 'object', additionalProperties: false, required: requiredWriteFields, properties: writeFields,
-      }) }),
+      inputSchema: inputSchemas.write_files,
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', async ({ files }, signal) => {
       const seen = new Set()
@@ -271,10 +286,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
     })
     register('edit_file', {
       description: 'Preview an exact unique edit against a verified SHA-256. In-place commit requires safe replacement.',
-      inputSchema: schema({
-        path, expected_sha256, old_text: { ...text, minLength: 1 }, new_text: text,
-        preview: { type: 'boolean' },
-      }, ['path', 'expected_sha256', 'old_text', 'new_text']),
+      inputSchema: inputSchemas.edit_file,
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', async (args, signal) => {
       const file = decodeWorkspaceText(await workspace.read(args.path, signal))

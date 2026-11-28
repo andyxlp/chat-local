@@ -11,10 +11,14 @@ import { fileURLToPath } from 'node:url'
 const durationSeconds = Number(process.argv[2] ?? 600)
 const warmupSeconds = Number(process.argv[3] ?? 10)
 const mode = process.argv[4] ?? 'off'
+const recoverySeconds = Number(process.argv[5] ?? 0)
 if (!Number.isInteger(durationSeconds) || durationSeconds < 1 || durationSeconds > 3600 ||
     !Number.isInteger(warmupSeconds) || warmupSeconds < 0 || warmupSeconds > 60 ||
-    !['off', 'review', 'load'].includes(mode) || (mode !== 'off' && durationSeconds > 600)) {
-  throw new Error('Usage: npm run benchmark:daemon -- [duration seconds 1–3600] [warmup seconds 0–60] [off|review|load]\nReview and load support up to 600 seconds.')
+    !['off', 'review', 'load'].includes(mode) || (mode !== 'off' && durationSeconds > 600) ||
+    !Number.isInteger(recoverySeconds) || recoverySeconds < 0 || recoverySeconds > 600 ||
+    (mode !== 'load' && recoverySeconds !== 0) ||
+    (mode === 'load' && durationSeconds + warmupSeconds + recoverySeconds > 840)) {
+  throw new Error('Usage: npm run benchmark:daemon -- [duration seconds] [warmup seconds] [off|review|load] [load recovery seconds]\nReview and load support up to 600 measured seconds. Total load run time is limited to 840 seconds to fit the OAuth token lifetime.')
 }
 
 const sampleIntervalMs = Math.min(5000, durationSeconds * 1000)
@@ -88,6 +92,9 @@ async function measureLoad(child, read) {
   return {
     ...summarizeSamples(samples), concurrentReads, batchIntervalMs, verifiedReads: readMs.length,
     readMedianMs: percentile(readMs, 0.5), readP95Ms: percentile(readMs, 0.95),
+    initialRssBytes: samples[0].rssBytes, finalRssBytes: samples.at(-1).rssBytes,
+    initialHeapUsedBytes: samples[0].heapUsedBytes, finalHeapUsedBytes: samples.at(-1).heapUsedBytes,
+    heapUsedP95Bytes: percentile(samples.map(sample => sample.heapUsedBytes), 0.95),
   }
 }
 
@@ -124,7 +131,13 @@ async function measureReview(child, state, { clientId, mcpUrl, controlAuthorizat
     const firstReadMs = await read()
     if (mode === 'load') {
       const load = await measureLoad(child, read)
-      return { connectMs, firstReadMs, load, postLoadReadMs: await read() }
+      let recovery
+      if (recoverySeconds > 0) {
+        await delay(recoverySeconds * 1000)
+        const { rssBytes, heapUsedBytes } = await reply(child, 'sample')
+        recovery = { afterSeconds: recoverySeconds, rssBytes, heapUsedBytes }
+      }
+      return { connectMs, firstReadMs, load, recovery, postLoadReadMs: await read() }
     }
     const idle = await measureIdle(child)
     const postIdleReadMs = await read()

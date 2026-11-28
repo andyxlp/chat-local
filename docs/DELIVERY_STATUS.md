@@ -486,6 +486,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S16/T14/T27/A18 · `feature/chatlocal-v1`, baseline `ace7e95`. `npm run --silent benchmark:daemon -- 90 5 load` paced batches of four OAuth-authorized MCP reads at 250 ms intervals in Review. The SDK client ran outside the measured daemon. The load driver verified every response against the fixture and read again after the timed run.
 - On Apple M1 (macOS 26.5.2, Node 26.13.1), the run verified 1,432 reads over 90.003 seconds. Read latency was 36.3 ms median and 112.6 ms p95. Across 19 samples, daemon RSS was 144.9 MB median and 186.9 MB p95. Mean daemon CPU was 15.23% of one core. Five daemon starts had 234 ms median and 348 ms max readiness. `npm test` (51/51) and `git diff --check` passed. This active synthetic run does not measure helper CPU, app and tunnel resources, peak memory between samples, or a long-duration trend. The idle targets apply to the earlier idle runs.
 
+### Reuse MCP validators under load
+
+- 2026-11-28 · partial S16/T14/T27/A18 · `feature/chatlocal-v1`, baseline `f4de685`. The pinned SDK compiles a validator for each newly constructed schema. ChatLocal now builds the nine static input validators once when the MCP file module loads. Tool registrations still use the current request's workspace, grant, policy, and cancellation signal. The benchmark reports JavaScript heap measurements and optionally samples after an idle recovery interval.
+- Two runs of `npm run --silent benchmark:daemon -- 30 3 load 15` on Apple M1 (macOS 26.5.2, Node 26.13.1) verified 480 reads each. Daemon RSS p95 fell from 157.0 MB to 102.0 MB, heap p95 from 114.4 MB to 47.3 MB, CPU from 15.28% to 7.06% of one core, and read latency p95 from 79.2 ms to 59.7 ms. After 15 seconds idle, heap use was 62.4 MB before and 26.5 MB after the change, while RSS was 21.3 MB and 26.4 MB respectively. These are short synthetic comparisons without an isolated host or a long-duration trend. `npm test` (51/51) and `git diff --check` passed.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

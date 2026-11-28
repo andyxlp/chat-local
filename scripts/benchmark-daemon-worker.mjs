@@ -15,7 +15,8 @@ const service = await startLocalAlpha(state, {
 process.on('message', async command => {
   if (command === 'sample') {
     const cpu = process.cpuUsage()
-    process.send({ atMs: performance.now(), cpuUs: cpu.user + cpu.system, rssBytes: process.memoryUsage.rss() })
+    const { rss, heapUsed } = process.memoryUsage()
+    process.send({ atMs: performance.now(), cpuUs: cpu.user + cpu.system, rssBytes: rss, heapUsedBytes: heapUsed })
   } else if (command === 'stop') {
     await service.close()
     process.disconnect()

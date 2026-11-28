@@ -530,13 +530,16 @@ test('daemon benchmark verifies authorized MCP reads around Review-mode idle sam
 
 test('daemon benchmark measures bounded authenticated load', { timeout: 10000 }, async () => {
   const script = fileURLToPath(new URL('../scripts/benchmark-daemon.mjs', import.meta.url))
-  const { stdout } = await run(process.execPath, [script, '1', '0', 'load'])
+  const { stdout } = await run(process.execPath, [script, '1', '0', 'load', '1'])
   const report = JSON.parse(stdout)
   assert.match(report.configuration, /Review mode/)
   assert.ok(report.load.durationMs >= 1000)
   assert.equal(report.load.concurrentReads, 4)
   assert.ok(report.load.verifiedReads >= 4)
   assert.ok(report.load.rssP95Bytes > 0)
+  assert.ok(report.load.heapUsedP95Bytes > 0)
   assert.ok(report.load.readP95Ms > 0)
+  assert.equal(report.recovery.afterSeconds, 1)
+  assert.ok(report.recovery.heapUsedBytes > 0)
   assert.ok(report.postLoadReadMs > 0)
 })

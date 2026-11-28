@@ -22,6 +22,8 @@ Use the Node version in `.nvmrc`. Run `npm ci --ignore-scripts`, `npm test` and 
 
 Run `npm run benchmark:daemon -- 90 5 load` for a paced loopback workload of up to four concurrent authenticated reads every 250 ms. The report includes verified read counts, read latency, and daemon RSS and CPU samples.
 
+Add a final argument for idle recovery seconds, such as `npm run benchmark:daemon -- 30 3 load 15`, to see daemon RSS and JavaScript heap after traffic stops.
+
 On a macOS host that permits `sandbox-exec`, run `sh scripts/check-loopback-network.sh` after building the native helper. It verifies the synthetic approval demo while the OS denies non-loopback networking.
 
 ## Try the loopback demo
