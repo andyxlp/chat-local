@@ -44,6 +44,8 @@ For `search_files`, pass `next_offset` back as `offset` to continue the same sea
 
 For an edit preview, obtain `sha256` from `read_file` and call `edit_file` with `path`, `expected_sha256`, `old_text`, `new_text`, and `preview: true`. Supply the exact original text, including its line endings. In files that consistently use CRLF, the preview converts bare LF in `new_text` to CRLF. A stale hash returns `VERSION_CONFLICT`. In-place commits return `REPLACEMENT_UNAVAILABLE` when the hash matches. Save preview text under a new root filename using `write_file` to preserve the original. New files default to UTF-8. Pass the preview's `encoding` and `bom` to `write_file` to save the exact preview bytes. UTF-16 writes require a BOM.
 
+If a create returns `OUTCOME_UNKNOWN` or the connection drops before a result arrives, check the destination and its SHA-256 before deciding whether to retry. For a batch, check each unconfirmed destination separately.
+
 The alpha binds only to loopback. Keep it there until the security gates pass.
 
 ## Provenance

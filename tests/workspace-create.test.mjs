@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import childProcess, { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { openWorkspace } from '../src/core/files/workspace.mjs'
+import { openWorkspace, WorkspaceOutcomeUnknown } from '../src/core/files/workspace.mjs'
 
 async function withStagedCreate(t, verify) {
   const temp = await realpath(await mkdtemp('/tmp/chatlocal-create-'))
@@ -132,4 +133,39 @@ test('the workspace declines commit for an expired or canceled create', async t 
   await assert.rejects(pending)
   assert.deepEqual(await readdir(root), [])
   assert.deepEqual(await readdir(state), [])
+})
+
+test('a killed helper at the commit handoff leaves the create outcome unconfirmed', async t => {
+  const temp = await mkdtemp('/tmp/chatlocal-create-unknown-')
+  t.after(() => rm(temp, { force: true, recursive: true }))
+  const root = join(temp, 'workspace')
+  const state = join(temp, 'state')
+  await mkdir(root)
+  await mkdir(state, { mode: 0o700 })
+  const workspace = await openWorkspace(root, state)
+  const originalSpawn = spawn
+  const intercept = t.mock.method(childProcess, 'spawn', (command, args, options) => {
+    const child = originalSpawn(command, args, options)
+    if (args[0] === 'create') {
+      const end = child.stdin.end.bind(child.stdin)
+      child.stdin.end = (...args) => {
+        if (args[0] === 'C') {
+          child.kill('SIGKILL')
+          return end()
+        }
+        return end(...args)
+      }
+    }
+    return child
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(workspace.create('new.txt', 'synthetic staged bytes', undefined, Date.now() + 5000),
+      WorkspaceOutcomeUnknown)
+    assert.deepEqual(await readdir(root), [])
+    assert.deepEqual(await readdir(state), [])
+  } finally {
+    intercept.mock.restore()
+    syncBuiltinESMExports()
+  }
 })

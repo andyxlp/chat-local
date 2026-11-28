@@ -351,6 +351,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S06/S08/S20/T06/T08/T10 · `feature/chatlocal-v1`, baseline `0b5d453`. The owner control rechecks the selected path and directory identity before resuming or broadening access. A failed check leaves the service Off and reports `WORKSPACE_UNAVAILABLE`. Off and Edit-to-Review take effect immediately. An earlier asynchronous check cannot override a later mode decision, committed workspace change, or shutdown.
 - The loopback regression first received 204 when escalating after a directory move. It now verifies escalation refusal and an existing bearer's `REMOTE_PAUSED` response, resume refusal when a replacement occupies the old path, and successful resume after the original directory returns. The focused test and `npm test` (34/34) passed on Apple M1 (macOS 26.5.2, Node 26.13.1). `git diff --check` passed. Live filesystem changes after this check still rely on per-operation file validation.
 
+### Report unconfirmed create outcomes
+
+- 2026-11-28 · partial S10/R08/T17/T22 · `feature/chatlocal-v1`, baseline `19814b7`. When a native create helper exits abnormally after the daemon attempts to authorize publication, the write tool reports `OUTCOME_UNKNOWN`. Batch writes report it for the affected item. A definite exclusive-name collision still reports `VERSION_CONFLICT`.
+- The native regression intercepts the commit signal and kills the real helper at the handoff. The previous implementation threw `File unavailable`. The regression now confirms an unknown outcome and verifies cleanup of the private staging bytes with the destination absent in this fixture. The focused test, `npm test` (35/35) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The test covers the native failure boundary. A client disconnect may suppress the error response, and simultaneous daemon and helper loss may leave private staged bytes.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

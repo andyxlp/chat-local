@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotocol/server'
 import { decodeWorkspaceText, encodeWorkspaceText, TextEncodingError } from './text-file.mjs'
-import { WorkspaceConflict, WorkspaceLimit } from './workspace.mjs'
+import { WorkspaceConflict, WorkspaceLimit, WorkspaceOutcomeUnknown } from './workspace.mjs'
 import { workspaceDenial } from '../policy/workspace.mjs'
 
 const path = { type: 'string', minLength: 1, maxLength: 512 }
@@ -26,6 +26,11 @@ const ranges = {
   offset: integer, limit: { ...integer, minimum: 1 },
 }
 const failure = code => ({ isError: true, content: [{ type: 'text', text: code }], structuredContent: { code } })
+function fileFailureCode(error) {
+  if (error instanceof WorkspaceConflict) return 'VERSION_CONFLICT'
+  if (error instanceof WorkspaceOutcomeUnknown) return 'OUTCOME_UNKNOWN'
+  return 'FILE_UNAVAILABLE'
+}
 const pageFields = {
   offset: { type: 'integer', minimum: 0, maximum: 1024 },
   limit: { type: 'integer', minimum: 1, maximum: 100 },
@@ -145,10 +150,9 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       } catch (error) {
         record('failed')
         if (error instanceof TextEncodingError) return failure('INVALID_TEXT_ENCODING')
-        if (error instanceof WorkspaceConflict) return failure('VERSION_CONFLICT')
         if (error instanceof RangeError) return failure('INVALID_RANGE')
         if (error instanceof WorkspaceLimit) return failure('LIMIT_EXCEEDED')
-        return failure('FILE_UNAVAILABLE')
+        return failure(fileFailureCode(error))
       }
     })
     register('get_current_project', {
@@ -233,7 +237,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
           const response = await write(workspace, file, signal, grant.expiresAt, encoded)
           outcomes.push(response.structuredContent)
         } catch (error) {
-          outcomes.push({ code: error instanceof WorkspaceConflict ? 'VERSION_CONFLICT' : 'FILE_UNAVAILABLE' })
+          outcomes.push({ code: fileFailureCode(error) })
         }
       }
       return result({ files: outcomes })

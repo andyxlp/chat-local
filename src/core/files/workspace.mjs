@@ -12,6 +12,7 @@ const secretName = /^(?:id_(?:rsa|dsa|ed25519|ecdsa)(?:\.|$)|authorized_keys$)|(
 
 export class WorkspaceConflict extends Error {}
 export class WorkspaceLimit extends Error {}
+export class WorkspaceOutcomeUnknown extends Error {}
 
 function protectedName(name) {
   const normalized = name.normalize('NFKC')
@@ -72,17 +73,20 @@ export async function openWorkspace(path, stateDirectory) {
       if (creating) signal?.addEventListener('abort', cancelCreate, { once: true })
       const chunks = []
       let size = 0
+      let commitRequested = false
       child.stdout.on('data', chunk => {
         size += chunk.length
         if (creating) {
           if (size !== 1 || chunk[0] !== 0x52) child.kill()
-          else if (!signal?.aborted && Date.now() < commitExpiresAt) child.stdin.end('C')
-          else cancelCreate()
+          else if (!signal?.aborted && Date.now() < commitExpiresAt) {
+            commitRequested = true
+            child.stdin.end('C')
+          } else cancelCreate()
         } else if (size > limit) child.kill()
         else chunks.push(chunk)
       })
       child.stdin.on('error', () => child.kill())
-      child.on('error', reject)
+      child.on('error', error => reject(commitRequested ? new WorkspaceOutcomeUnknown() : error))
       child.on('close', async (code, killedBy) => {
         if (creating) signal?.removeEventListener('abort', cancelCreate)
         if (stagingName && killedBy) {
@@ -91,7 +95,8 @@ export async function openWorkspace(path, stateDirectory) {
           })
           await once(cleanup, 'close').catch(() => {})
         }
-        if (code === 2 && creating) reject(new WorkspaceConflict('File already exists'))
+        if (commitRequested && code === null) reject(new WorkspaceOutcomeUnknown())
+        else if (code === 2 && creating) reject(new WorkspaceConflict('File already exists'))
         else if (code === 3) reject(new WorkspaceLimit('Workspace operation limit reached'))
         else if (code !== 0 || size > limit) reject(new Error('File unavailable'))
         else resolve(Buffer.concat(chunks))
