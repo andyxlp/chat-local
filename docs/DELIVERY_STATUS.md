@@ -436,6 +436,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F20/S06/R06/T06/T26 · `feature/chatlocal-v1`, baseline `33fe979`. The alpha CLI now routes Ctrl-C, SIGINT, and SIGTERM through daemon shutdown. It pauses immediately and waits for the existing listener and workspace cleanup before exiting. Exit status remains 130 for interruption and 143 for termination.
 - The subprocess regression previously saw direct signal termination. It now verifies graceful exit status, removal of the owner socket, and immediate restart on the original port for both signals. A separate pseudo-terminal smoke test sent a real Ctrl-C input byte and verified exit 130 and both listeners released. `npm test` (49/49) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Native app and tunnel shutdown remain unverified.
 
+### Drain accepted HTTP handlers before closing durable state
+
+- 2026-11-28 · partial S05/S06/S16/R06/R07/T05/T06/T26 · `feature/chatlocal-v1`, baseline `57fa2fe`. Shutdown closes client sockets, then waits for accepted HTTP handlers and native workspace operations before closing SQLite and releasing the daemon lease. Owner selections still awaiting filesystem validation are canceled on shutdown or disconnect. Token requests keep their admission slot until the provider handler settles.
+- The loopback regression starts an OAuth form upload, holds the provider callback after its socket closes, and verifies that a second daemon is denied the lease until the callback settles. The old implementation finished shutdown early. The native create drain regression also passed. `npm test` (50/50) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Hosted OAuth and native app shutdown remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

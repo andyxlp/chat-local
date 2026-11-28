@@ -145,7 +145,17 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   let authorizationWindowEnds = 0
   let authorizationStarts = 0
   let activeTokenRequests = 0
-  const control = createServer(limits, async (request, response) => {
+  const pendingHttpHandlers = new Set()
+  let stopping = false
+  function trackedHandler(handler) {
+    return (request, response) => {
+      if (stopping) return response.destroy()
+      const pending = handler(request, response)
+      pendingHttpHandlers.add(pending)
+      void pending.catch(() => response.destroy()).finally(() => pendingHttpHandlers.delete(pending))
+    }
+  }
+  const control = createServer(limits, trackedHandler(async (request, response) => {
     if (request.headers.host !== 'localhost' || request.headers.origin !== undefined ||
         request.headers['sec-fetch-site'] !== undefined) {
       return json(response, 403, { error: 'ORIGIN_DENIED' })
@@ -216,12 +226,14 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     if (request.method === 'POST' && ['/mode', '/approve', '/deny', '/revoke', '/workspace'].includes(request.url)) {
       try {
         const input = await body(request)
+        if (stopping || response.destroyed) return
         if (request.url === '/workspace') {
           try {
             if (input.path !== null && (typeof input.path !== 'string' || !isAbsolute(input.path))) {
               return json(response, 400, { error: 'INVALID_WORKSPACE' })
             }
             const selected = input.path === null ? undefined : await selectWorkspace(input.path)
+            if (stopping || response.destroyed) return
             store.rememberWorkspace(selected)
             setMode('off')
             workspace = selected
@@ -280,8 +292,8 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
       }
     }
     return json(response, 404, { error: 'NOT_FOUND' })
-  })
-  const mcp = createServer(limits, async (request, response) => {
+  }))
+  const mcp = createServer(limits, trackedHandler(async (request, response) => {
     if (!resource || request.headers.host !== resource.host) return json(response, 403, { error: 'HOST_DENIED' })
     const path = request.url.split('?')[0]
     let failure = 'AUTH_UNAVAILABLE'
@@ -297,8 +309,11 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
           return json(response, 429, { error: 'temporarily_unavailable' })
         }
         activeTokenRequests++
-        response.once('close', () => { activeTokenRequests-- })
-        return await issuer.handle(request, response)
+        try {
+          return await issuer.handle(request, response)
+        } finally {
+          activeTokenRequests--
+        }
       }
       if (issuer && path === '/auth') {
         const now = performance.now()
@@ -354,7 +369,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
       if (response.headersSent || response.destroyed) return response.destroy()
       return json(response, 500, { error: failure })
     }
-  })
+  }))
   control.maxConnections = 8
   mcp.maxConnections = 32
   control.setTimeout(10_000, socket => socket.destroy())
@@ -374,7 +389,9 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     if (client) issuer = createIssuer(resource, client, store.Adapter)
   } catch (error) {
     try {
+      stopping = true
       await Promise.allSettled([close(control), close(mcp)])
+      await Promise.allSettled(pendingHttpHandlers)
       store?.close()
     } finally {
       releaseControl()
@@ -387,11 +404,12 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     mcpUrl: resource,
     close() {
       closing ??= (async () => {
+        stopping = true
         setMode('off')
         try {
           const results = await Promise.allSettled([close(control), close(mcp)])
           // The transport can unwind before a canceled tool finishes native cleanup.
-          await Promise.allSettled(pendingWorkspaceOperations)
+          await Promise.allSettled([...pendingHttpHandlers, ...pendingWorkspaceOperations])
           store.close()
           const failed = results.find(result => result.status === 'rejected')
           if (failed) throw failed.reason

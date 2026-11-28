@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chmod, link, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
+import Provider from 'oidc-provider'
 import { connectHarness } from './support/mcp-harness.mjs'
 import { startLocalAlpha } from '../src/core/local-alpha.mjs'
 import { fixtureRedirect, pairSyntheticClient } from '../scripts/synthetic-oauth.mjs'
@@ -196,6 +197,46 @@ test('an admitted create holds capacity through disconnect and daemon shutdown',
     intercept.mock.restore()
     syncBuiltinESMExports()
   }
+})
+
+test('shutdown retains the daemon lease while an accepted OAuth request settles', { timeout: 5000 }, async t => {
+  const state = await mkdtemp('/tmp/chatlocal-oauth-drain-')
+  const entered = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const callback = Provider.prototype.callback
+  t.mock.method(Provider.prototype, 'callback', function () {
+    const handle = callback.call(this)
+    return async (request, response) => {
+      if (request.url !== '/token') return handle(request, response)
+      entered.resolve()
+      try {
+        return await handle(request, response)
+      } finally {
+        await finish.promise
+      }
+    }
+  })
+  const service = await startLocalAlpha(state, { client: {
+    client_id: 'oauth-drain-fixture', redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none',
+  } })
+  t.after(async () => {
+    finish.resolve()
+    await service.close()
+    await rm(state, { recursive: true, force: true })
+  })
+  const token = request(new URL('/token', service.mcpUrl), {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  })
+  t.after(() => token.destroy())
+  const disconnected = once(token, 'error')
+  token.write('client_id=oauth-drain-fixture&')
+  await entered.promise
+  const shutdown = service.close()
+  assert.equal((await disconnected)[0].code, 'ECONNRESET')
+  assert.equal(await Promise.race([shutdown.then(() => 'closed'), delay(25, 'draining')]), 'draining')
+  await assert.rejects(startLocalAlpha(state), { code: 'EADDRINUSE' })
+  finish.resolve()
+  await shutdown
 })
 
 test('fresh local service keeps remote disabled and control private', async t => {
