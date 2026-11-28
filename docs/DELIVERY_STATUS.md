@@ -471,6 +471,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S04/S06/S08/S13/S20/T03/T06/T08/T10 · `feature/chatlocal-v1`, baseline `c3bfc7e`. The owner approval control rechecks the selected directory's identity before recording consent. If the folder is unavailable, ChatLocal pauses and closes pending pairings. A newer mode or workspace decision takes precedence over an approval still being validated.
 - The synthetic OAuth test moved the selected folder and put a symlink at its original path. The same local approval previously returned 204. It now returns `WORKSPACE_UNAVAILABLE`, the browser continuation returns 410, and existing MCP access reports `REMOTE_PAUSED`. Restoring the original folder allows the owner to resume Review. `npm test` (50/50) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The native file helper still verifies containment when tools run.
 
+### Verify Pause during OAuth code generation
+
+- 2026-11-28 · partial S03/S04/S05/S06/T03/T05/T06 · `feature/chatlocal-v1`, baseline `93598b3`. The synthetic loopback fixture holds the provider after it saves a real authorization code but before it can reply. It pauses access, then verifies HTTP 410 without a browser redirect, `invalid_grant` when the fixture tries to exchange the saved code, and an unchanged owner grant list.
+- The focused test, `npm test` (50/50), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This covers the in-flight provider callback on the local listener. Hosted OAuth remains unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

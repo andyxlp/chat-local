@@ -1243,6 +1243,53 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const expiredRedirect = expiredHandoff.headers.get('location')
   assert.ok(!expiredRedirect || !new URL(expiredRedirect, service.mcpUrl).searchParams.has('code'))
   assert.deepEqual(await existingGrants(), grantsBefore)
+  const codeStart = await browser('/auth?' + params)
+  assert.equal(codeStart.status, 303)
+  const codePath = codeStart.headers.get('location')
+  const codePairing = await (await browser(codePath)).json()
+  assert.equal((await post('/approve', { id: codePairing.id, code: codePairing.code })).status, 204)
+  const codeHandoff = await browser(codePath, continuation)
+  assert.equal(codeHandoff.status, 303)
+  const codeSaved = Promise.withResolvers()
+  const releaseCode = Promise.withResolvers()
+  const getCode = Object.getOwnPropertyDescriptor(Provider.prototype, 'AuthorizationCode').get
+  let saveCode
+  const holdCode = t.mock.getter(Provider.prototype, 'AuthorizationCode', function () {
+    const model = getCode.call(this)
+    if (!saveCode) {
+      const save = model.prototype.save
+      saveCode = t.mock.method(model.prototype, 'save', async function () {
+        const code = await save.call(this)
+        codeSaved.resolve(code)
+        await releaseCode.promise
+        return code
+      })
+    }
+    return model
+  })
+  try {
+    const browserCallback = browser(codeHandoff.headers.get('location'))
+    const savedCode = await Promise.race([
+      codeSaved.promise,
+      browserCallback.then(() => { throw new Error('OAuth callback completed before saving a code') }),
+    ])
+    assert.equal((await post('/mode', { mode: 'off' })).status, 204)
+    releaseCode.resolve()
+    const canceledCode = await browserCallback
+    assert.equal(canceledCode.status, 410)
+    assert.equal(canceledCode.headers.get('location'), null)
+    const refusedExchange = await token('authorization_code', {
+      code: savedCode, code_verifier: verifier, redirect_uri: redirect,
+    })
+    assert.equal(refusedExchange.status, 400)
+    assert.equal((await refusedExchange.json()).error, 'invalid_grant')
+    assert.deepEqual(await existingGrants(), grantsBefore)
+  } finally {
+    releaseCode.resolve()
+    saveCode?.mock.restore()
+    holdCode.mock.restore()
+  }
+  assert.equal((await post('/mode', { mode: 'review' })).status, 204)
   const secondClientParams = new URLSearchParams(params)
   secondClientParams.set('client_id', secondClientId)
   secondClientParams.set('redirect_uri', secondRedirect)
