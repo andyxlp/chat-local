@@ -53,6 +53,12 @@ function visibleName(name) {
   return !protectedName(name)
 }
 
+export function isWorkspaceRelativePath(name) {
+  if (Buffer.byteLength(name) > 512) return false
+  const parts = name.split('/')
+  return parts.length <= 20 && parts.every(visibleName)
+}
+
 function decodeEntries(buffer, allowRoot = false) {
   return buffer.toString().split('\n').filter(Boolean).map(line => {
     const [name, kind, size, modified, created, sha256] = line.split('\t')
@@ -78,10 +84,8 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
   const stateArgs = pinnedState ?? await assertPrivateState(state, await stat(state, { bigint: true }))
   const args = [...rootArgs, ...stateArgs]
   const run = (action, name, content, signal, commitExpiresAt) => {
-    const parts = name.split('/')
     const rootRequest = (action === 'list' && name === '') || (action === 'info' && name === '.')
-    if (!rootRequest &&
-        (Buffer.byteLength(name) > 512 || parts.length > 20 || !parts.every(visibleName) || (action === 'create' && parts.length !== 1))) {
+    if (!rootRequest && (!isWorkspaceRelativePath(name) || (action === 'create' && name.includes('/')))) {
       throw new Error('File unavailable')
     }
     const input = Buffer.from(content)

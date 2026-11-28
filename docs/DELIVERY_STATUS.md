@@ -506,6 +506,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F01/F03/F04/F05/T17 · `feature/chatlocal-v1`, baseline `fe0b1d3`. ChatLocal rejects unmarked output beginning with literal `U+FEFF`, which would otherwise be interpreted as a byte order mark and stripped on read. Explicit `bom: true` marks the encoding separately and preserves the character. Edit previews still use the original file's encoding and marker policy.
 - The authenticated regression verifies refusal for an ambiguous create and preview, no partial write when batch preflight encounters the same ambiguity, and exact bytes, hash and readback for an explicitly marked file. `npm test` (51/51) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). In-place edit publication remains open.
 
+### Continue search past paths that exceed traversal bounds
+
+- 2026-11-28 · partial F07/S08/S09/S16/T08/T17 · `feature/chatlocal-v1`, baseline `72ae124`. Search applies the workspace path guard to each recursively discovered entry. An entry beyond the 20-component or 512-byte path limit marks the search as truncated while eligible siblings remain searchable. The global entry, file, match and operation limits still apply.
+- The authenticated regression first returned `FILE_UNAVAILABLE` for an over-depth subtree followed by a valid sibling. The full suite now verifies both over-depth and over-length cases, returns the eligible sibling and excludes content beyond the guard. `npm test` (51/51) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1).
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

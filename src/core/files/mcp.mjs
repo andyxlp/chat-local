@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotocol/server'
 import { decodeWorkspaceText, encodeWorkspaceText, TextEncodingError } from './text-file.mjs'
-import { WorkspaceConflict, WorkspaceLimit, WorkspaceOutcomeUnknown } from './workspace.mjs'
+import { isWorkspaceRelativePath, WorkspaceConflict, WorkspaceLimit, WorkspaceOutcomeUnknown } from './workspace.mjs'
 import { workspaceDenial } from '../policy/workspace.mjs'
 
 const path = { type: 'string', minLength: 1, maxLength: 512 }
@@ -85,18 +85,22 @@ async function search(workspace, args, signal) {
   let scanned = 0
   let files = 0
   let limitReached = false
-  let incompleteListing = false
-  async function walk(name, entry, depth) {
+  let incompleteTraversal = false
+  async function walk(name, entry) {
     signal.throwIfAborted()
-    if (++scanned > 512 || depth > 20) {
+    if (++scanned > 512) {
       limitReached = true
+      return
+    }
+    if (name && !isWorkspaceRelativePath(name)) {
+      incompleteTraversal = true
       return
     }
     if (!entry || entry.type === 'directory') {
       const listing = await workspace.list(name, signal)
-      incompleteListing ||= listing.truncated
+      incompleteTraversal ||= listing.truncated
       for (const child of listing.entries) {
-        await walk(name ? name + '/' + child.name : child.name, child, depth + 1)
+        await walk(name ? name + '/' + child.name : child.name, child)
         if (limitReached || matches.length === wanted) break
       }
     } else if (entry.size <= byteLimit) {
@@ -120,13 +124,13 @@ async function search(workspace, args, signal) {
   }
   const base = args.path === '.' ? '' : (args.path ?? '')
   try {
-    await walk(base, base ? await workspace.info(base, signal) : null, 0)
+    await walk(base, base ? await workspace.info(base, signal) : null)
   } catch (error) {
     signal.throwIfAborted()
     if (!(error instanceof WorkspaceLimit)) throw error
     limitReached = true
   }
-  return { ...page(matches, args), truncated: incompleteListing || limitReached || matches.length === matchCap }
+  return { ...page(matches, args), truncated: incompleteTraversal || limitReached || matches.length === matchCap }
 }
 
 async function write(workspace, args, signal, expiresAt, prepared) {

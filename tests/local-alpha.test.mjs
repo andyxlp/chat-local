@@ -958,6 +958,19 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(thirdPage.truncated, true)
   assert.equal(thirdPage.next_offset, 3)
   assert.match(thirdPage.entries[0].path, /^search-fixture\/z-large\/000[0-7]$/)
+  for (const [base, segments] of [
+    ['depth-fixture', Array(20).fill('a')],
+    ['length-fixture', Array(5).fill('a'.repeat(110))],
+  ]) {
+    const excluded = join(workspace, base, ...segments)
+    await mkdir(excluded, { recursive: true })
+    await writeFile(join(excluded, 'excluded.txt'), 'reachable match must stay hidden')
+    await writeFile(join(workspace, base, 'z-match.txt'), 'reachable match')
+    assert.deepEqual((await call('search_files', { path: base, query: 'reachable match' })).structuredContent, {
+      entries: [{ path: `${base}/z-match.txt`, line: 1, text: 'reachable match' }],
+      next_offset: null, truncated: true,
+    })
+  }
   const { client } = await connectHarness({ url: service.mcpUrl, authorization: 'Bearer ' + tokens.access_token })
   try {
     assert.equal(client.getInstructions(), initialized.instructions)
