@@ -446,6 +446,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S05/S06/R07/T04/T05 · `feature/chatlocal-v1`, baseline `24975e8`. The synthetic loopback test drops the socket before the rotated credentials leave the server. After restart on the original URL, the fixture verifies the rotation persisted. Reusing the old refresh token returns `invalid_grant` and revokes the undelivered replacement access and refresh tokens.
 - A new pairing with explicit owner approval restored access on the same URL. The focused test, `npm test` (50/50), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The README describes the recovery. Actual ChatGPT retry and reauthorization behavior remain unverified.
 
+### Cancel OAuth approval while the browser continuation is being saved
+
+- 2026-11-28 · partial S03/S04/S06/S13/T03/T06 · `feature/chatlocal-v1`, baseline `c0cb77b`. Pause and workspace changes now cancel an approval even if its consent is being saved. ChatLocal checks the approval after persistence and before sending the provider's continuation redirect. Cancellation removes the unhanded grant and saved interaction. Previously issued grants retain the normal Pause behavior.
+- The loopback fixture holds the response after the provider saves consent, then pauses access. The old behavior returned a 303. The fixed path returns 410 with no redirect, preserves the preexisting grant list, and leaves the saved continuation unable to issue a code. The focused test, `npm test` (50/50), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This checks the local approval-to-browser handoff. Hosted-client behavior remains unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

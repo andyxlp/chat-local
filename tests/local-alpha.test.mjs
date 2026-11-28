@@ -1146,6 +1146,42 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.deepEqual(await renewedWhileOff.json(), { error: 'REMOTE_PAUSED' })
   assert.equal((await post('/mode', { mode: 'review' })).status, 204)
   assert.equal((await fetch(service.mcpUrl, { headers: renewedBearer })).status, 405)
+  const finishingStart = await browser('/auth?' + params)
+  const finishingPath = finishingStart.headers.get('location')
+  const finishingPairing = await (await browser(finishingPath)).json()
+  assert.equal((await post('/approve', { id: finishingPairing.id, code: finishingPairing.code })).status, 204)
+  const existingGrants = async () => JSON.parse((await control(socket, '/grants', {
+    headers: { authorization: service.controlAuthorization },
+  })).body)
+  const grantsBefore = await existingGrants()
+  const resultSaved = Promise.withResolvers()
+  const releaseResult = Promise.withResolvers()
+  const interactionResult = Provider.prototype.interactionResult
+  const holdConsent = t.mock.method(Provider.prototype, 'interactionResult', async function (req, res, result, options) {
+    const next = await interactionResult.call(this, req, res, result, options)
+    if (result.chatlocal) {
+      resultSaved.resolve(next)
+      await releaseResult.promise
+    }
+    return next
+  })
+  try {
+    const finishing = browser(finishingPath, continuation)
+    const savedContinuation = await resultSaved.promise
+    assert.equal((await post('/mode', { mode: 'off' })).status, 204)
+    releaseResult.resolve()
+    const canceled = await finishing
+    assert.equal(canceled.status, 410)
+    assert.equal(canceled.headers.get('location'), null)
+    assert.deepEqual(await existingGrants(), grantsBefore)
+    const rejectedContinuation = await browser(savedContinuation)
+    const callback = rejectedContinuation.headers.get('location')
+    assert.ok(!callback || !new URL(callback, service.mcpUrl).searchParams.has('code'))
+  } finally {
+    releaseResult.resolve()
+    holdConsent.mock.restore()
+  }
+  assert.equal((await post('/mode', { mode: 'review' })).status, 204)
   const secondClientParams = new URLSearchParams(params)
   secondClientParams.set('client_id', secondClientId)
   secondClientParams.set('redirect_uri', secondRedirect)
