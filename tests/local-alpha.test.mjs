@@ -293,6 +293,75 @@ test('fresh local service keeps remote disabled and control private', async t =>
   }
 })
 
+test('loopback command approval requires a timed owner Run grant and exact local decision', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-command-consent-')
+  const state = join(directory, 'state')
+  const workspace = join(directory, 'workspace')
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(workspace)
+  const clientId = 'command-consent-fixture'
+  const service = await startLocalAlpha(state, {
+    workspace, client: { client_id: clientId, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' },
+  })
+  t.after(async () => {
+    await service.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const socket = service.controlSocketPath
+  const headers = { authorization: service.controlAuthorization }
+  const owner = (path, payload) => control(socket, path, payload === undefined ? { headers } : {
+    headers, method: 'POST', body: JSON.stringify(payload),
+  })
+  assert.equal((await owner('/mode', { mode: 'edit' })).status, 204)
+  const pair = () => pairSyntheticClient({ mcpUrl: service.mcpUrl, clientId,
+    decide: async pairing => (await owner('/approve', pairing)).status === 204,
+  })
+  const authorization = await pair()
+  const [{ grantId }] = JSON.parse((await owner('/grants')).body)
+  const otherAuthorization = await pair()
+  const { client } = await connectHarness({ url: service.mcpUrl, authorization })
+  const other = await connectHarness({ url: service.mcpUrl, authorization: otherAuthorization })
+  try {
+    const requestArgs = { tool: 'execute_command', command: 'printf synthetic-approval-marker', timeout_ms: 5000 }
+    const call = (name, args) => client.callTool({ name, arguments: args })
+    assert.equal((await call('request_approval', requestArgs)).structuredContent?.code, 'RUN_REQUIRED')
+    const beforeRun = Date.now()
+    assert.equal((await owner('/mode', { mode: 'run', grantId })).status, 204)
+    const runStatus = JSON.parse((await owner('/status')).body)
+    assert.equal(runStatus.mode, 'run')
+    assert.ok(runStatus.runExpiresAt > beforeRun && runStatus.runExpiresAt <= Date.now() + 900_000)
+    assert.equal((await other.client.callTool({ name: 'request_approval', arguments: requestArgs }))
+      .structuredContent.code, 'RUN_REQUIRED')
+    const requested = await call('request_approval', requestArgs)
+    const { id } = requested.structuredContent
+    assert.equal(requested.structuredContent.code, 'APPROVAL_REQUIRED')
+    assert.equal(JSON.stringify(requested).includes(requestArgs.command), false)
+    assert.equal((await control(socket, '/command-approvals')).status, 401)
+    assert.equal((await fetch(new URL('/command-approvals', service.mcpUrl), { headers: { authorization } })).status, 404)
+    assert.equal((await call('approval_status', { id })).structuredContent.status, 'pending')
+    assert.equal((await other.client.callTool({ name: 'approval_status', arguments: { id } }))
+      .structuredContent.code, 'RUN_REQUIRED')
+    const pending = JSON.parse((await owner('/command-approvals')).body)
+    assert.equal(pending[0].id, id)
+    assert.equal(pending[0].action.command, requestArgs.command)
+    assert.equal(pending[0].action.cwd, await realpath(workspace))
+    assert.equal((await owner('/command-decide', { id, approved: true })).status, 204)
+    assert.equal((await owner('/command-decide', { id, approved: true })).status, 409)
+    assert.equal((await call('approval_status', { id })).structuredContent.status, 'approved')
+    assert.equal((await owner('/activity')).body.includes(requestArgs.command), false)
+    assert.equal((await owner('/mode', { mode: 'review' })).status, 204)
+    assert.equal((await owner('/mode', { mode: 'run', grantId })).status, 204)
+    assert.equal((await call('approval_status', { id })).structuredContent.code, 'APPROVAL_UNKNOWN')
+    assert.equal((await call('request_approval', requestArgs)).structuredContent.code, 'APPROVAL_REQUIRED')
+    assert.equal((await owner('/revoke', { grantId })).status, 204)
+    assert.deepEqual(JSON.parse((await owner('/command-approvals')).body), [])
+    assert.equal(JSON.parse((await owner('/status')).body).mode, 'edit')
+    assert.equal((await fetch(service.mcpUrl, { headers: { authorization } })).status, 401)
+  } finally {
+    await Promise.all([client.close(), other.client.close()])
+  }
+})
+
 test('the standard local alpha permits edit previews and refuses file publication', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-publication-gate-')
   const state = join(directory, 'state')

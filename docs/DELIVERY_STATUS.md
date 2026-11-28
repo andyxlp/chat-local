@@ -30,7 +30,7 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 | Specification/handoff | COMPLETE (documentation only) | README, AGENTS, linked docs and reference snapshot |
 | 0 Discovery/baseline | PASS (G0, synthetic scope) | See evidence below |
 | 1 Secure foundation | PASS (G1, enabled standard loopback controls) | Independent preliminary verdicts below. Ordinary file publication and in-place replacement remain gated and open for release. |
-| 2 Execution/parity | IN PROGRESS | Request-bound approval queue implemented and unit-tested. Daemon endpoints and worker pending. |
+| 2 Execution/parity | IN PROGRESS | Request-bound consent available over loopback. Native execution and jobs pending. |
 | 3 Connectivity | NOT STARTED | — |
 | 4 Desktop | NOT STARTED | — |
 | 5 Interop/enhancements | NOT STARTED | — |
@@ -588,6 +588,7 @@ Remaining release evidence includes commit-time containment, replacement and nes
 
 - 2026-11-29 · partial S13/S16/F28/T11 · baseline `f97060b`. The in-memory queue binds a random request ID to the client, grant, workspace, policy revision, and SHA-256 of the exact command, effective working directory, tool and timeout. Consume checks the binding and changes the state synchronously once. Requests last up to three minutes, capped by grant expiry. A monotonic deadline also expires the request if the system clock moves backward.
 - The owner-facing queue returns the full pending action. The client-facing methods return only the request ID, state, and expiry. Tests cover changed inputs, cross-client and cross-workspace access, replay, denial, expiry, revocation, invalid display characters and capacity of 64 total records and eight per client in one process. Restart discards the queue. `node --test tests/command-approvals.test.mjs` passed 3/3. `npm test` (61/61) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The queue has no daemon endpoints or worker yet. Command and job capabilities remain unavailable in the running alpha.
+- 2026-11-29 · partial P08/S11–S13/S17/F28/T10/T11 · baseline `2e19432`. The daemon exposes owner-only Run windows for an existing, workspace-scoped Edit grant, capped at 15 minutes. Loopback clients can request foreground command approval and poll their own status. Only the Unix control listener can show the exact action and decide. Switching modes, pausing, workspace changes and grant revocation invalidate the approval window. The audited activity contains no command text. The red loopback test found the tool absent. It now tests the full consent exchange, an unrelated grant, local-only decisions, mode change and revocation. The focused test, `npm test` (62/62), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The runtime records approval only. Command and job execution remain pending.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.

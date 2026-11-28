@@ -65,7 +65,7 @@ try {
   process.exit(1)
 }
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
-const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, workspace [ABSOLUTE_PATH|--clear], approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
+const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, mode run GRANT, command-approvals, command-approve REQUEST, command-deny REQUEST, workspace [ABSOLUTE_PATH|--clear], approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
 let stopping = false
 function stop(exitCode) {
   if (stopping) return
@@ -103,7 +103,13 @@ try {
         const path = line.trim().slice('workspace'.length).trimStart()
         const payload = path ? { path: path === '--clear' ? null : path } : undefined
         console.log(await control('/workspace', payload))
-      } else if (command === 'mode') console.log(await control('/mode', { mode: first }))
+      } else if (command === 'mode') console.log(await control('/mode', { mode: first, grantId: second }))
+      else if (command === 'command-approvals') {
+        console.log('Native commands use your Mac account permissions and can access other folders and the network. This build records approval only.')
+        console.log(await control('/command-approvals'))
+      } else if (command === 'command-approve' || command === 'command-deny') {
+        console.log(await control('/command-decide', { id: first, approved: command === 'command-approve' }))
+      }
       else if (command === 'approve' || command === 'deny') {
         console.log(await control('/' + command, { id: first, code: second }))
       }

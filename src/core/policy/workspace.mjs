@@ -3,6 +3,7 @@
 const modeCapabilities = Object.freeze({
   review: Object.freeze(['read']),
   edit: Object.freeze(['read', 'write']),
+  run: Object.freeze(['read', 'write']),
 })
 
 export function workspaceDenial({ grant, state, workspaceId, capability, now }) {

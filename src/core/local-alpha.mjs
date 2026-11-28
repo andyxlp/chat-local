@@ -8,6 +8,7 @@ import { openOAuthStore } from './auth/store.mjs'
 import { assertPrivateState, openWorkspace, recoverStagedWrites } from './files/workspace.mjs'
 import { acquireControlLease } from './state/control-lease.mjs'
 import { workspaceDenial } from './policy/workspace.mjs'
+import { createCommandApprovals } from './policy/command-approvals.mjs'
 
 function listen(server, options) {
   server.listen(options)
@@ -87,12 +88,34 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   let pause = new AbortController()
   let modeRevision = 0
   let workspaceRevision = 0
+  const approvals = createCommandApprovals()
+  let runWindow
+  function closeRunWindow() {
+    clearTimeout(runWindow?.timer)
+    runWindow = undefined
+    approvals.owner.clear()
+  }
+  const runTimeRemaining = () => runWindow
+    ? Math.min(runWindow.expiresAt - Date.now(), runWindow.deadline - performance.now()) : 0
+  function commandBinding(grant) {
+    const remaining = runTimeRemaining()
+    if (state.mode !== 'run' || !state.remoteEnabled || remaining <= 0 ||
+        runWindow?.grantId !== grant.grantId || workspace?.id !== grant.workspaceId) return undefined
+    return { ...grant, generation: runWindow.generation,
+      expiresAt: Math.min(grant.expiresAt, Date.now() + Math.floor(remaining)) }
+  }
   const activeByGrant = new Map()
   const activeByClient = new Map()
   const pendingWorkspaceOperations = new Set()
   let activeRequests = 0
   function cancelGrant(id) {
     for (const controller of activeByGrant.get(id) ?? []) controller.abort()
+    approvals.owner.revoke(id)
+    if (runWindow?.grantId === id) {
+      closeRunWindow()
+      modeRevision++
+      state.mode = 'edit'
+    }
   }
   function trackGrant({ grantId: id, clientId, expiresAt }, response) {
     const clientRequests = activeByClient.get(clientId) ?? 0
@@ -146,7 +169,8 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   }
   function setMode(mode) {
     modeRevision++
-    const cancelsAccess = mode === 'off' || (state.mode === 'edit' && mode === 'review')
+    const cancelsAccess = mode === 'off' || state.mode === 'run' || (state.mode === 'edit' && mode === 'review')
+    closeRunWindow()
     state.remoteEnabled = mode !== 'off'
     state.mode = mode === 'off' ? 'review' : mode
     if (cancelsAccess) {
@@ -185,7 +209,8 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
       return json(response, 401, { error: 'AUTH_REQUIRED' })
     }
     if (request.url === '/status' && request.method === 'GET') {
-      return json(response, 200, { ...state, filePublicationEnabled: filePublicationEnabled() })
+      return json(response, 200, { ...state, filePublicationEnabled: filePublicationEnabled(),
+        ...(runTimeRemaining() > 0 && { runExpiresAt: runWindow.expiresAt }) })
     }
     if (request.url === '/workspace' && request.method === 'GET') {
       try {
@@ -245,6 +270,9 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
     if (request.url === '/pairings' && request.method === 'GET') {
       return json(response, 200, issuer?.pendingPairings() ?? [])
     }
+    if (request.url === '/command-approvals' && request.method === 'GET') {
+      return json(response, 200, runTimeRemaining() > 0 ? approvals.owner.pending() : [])
+    }
     if (request.url === '/grants' && request.method === 'GET') {
       try {
         return json(response, 200, store?.listGrants() ?? [])
@@ -252,7 +280,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
         return json(response, 500, { error: 'AUTH_UNAVAILABLE' })
       }
     }
-    if (request.method === 'POST' && ['/mode', '/approve', '/deny', '/revoke', '/workspace'].includes(request.url)) {
+    if (request.method === 'POST' && ['/mode', '/approve', '/deny', '/revoke', '/workspace', '/command-decide'].includes(request.url)) {
       try {
         const input = await body(request)
         if (stopping || response.destroyed) return
@@ -276,9 +304,19 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
             return json(response, 409, { error: 'WORKSPACE_UNAVAILABLE' })
           }
         }
-        if (request.url === '/mode' && ['off', 'review', 'edit'].includes(input.mode) &&
+        if (request.url === '/command-decide') {
+          const window = runWindow
+          const available = input.approved !== true || (window && await workspaceAvailable(state.workspaceId))
+          const decided = available && !response.destroyed && window === runWindow && runTimeRemaining() > 0 &&
+            approvals.owner.decide(input.id, input.approved)
+          if (decided) {
+            store.activity.record(input.approved ? 'command_approve' : 'command_deny', 'success')
+            return response.writeHead(204).end()
+          }
+        }
+        if (request.url === '/mode' && ['off', 'review', 'edit', 'run'].includes(input.mode) &&
             (input.mode === 'off' || (workspace && issuer))) {
-          const reducingAccess = state.remoteEnabled && state.mode === 'edit' && input.mode === 'review'
+          const reducingAccess = state.remoteEnabled && input.mode === 'review' && state.mode !== 'review'
           if (input.mode !== 'off' && !reducingAccess) {
             const revision = ++modeRevision
             const available = await resolveWorkspace({ path: workspace.canonicalPath, id: workspace.id })
@@ -292,7 +330,21 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
               return json(response, 409, { error: 'WORKSPACE_UNAVAILABLE' })
             }
           }
-          await setMode(input.mode)
+          if (input.mode === 'run') {
+            const grant = store.listGrants().find(entry => entry.grantId === input.grantId &&
+              entry.workspaceId === workspace.id && entry.capabilities.includes('write'))
+            const duration = Math.min(15 * 60_000, (grant?.expiresAt ?? 0) - Date.now())
+            if (duration <= 0) return json(response, 409, { error: 'CONTROL_REJECTED' })
+            const clearing = setMode('run')
+            const generation = modeRevision
+            const timer = setTimeout(() => {
+              if (runWindow?.generation === generation) cancelGrant(grant.grantId)
+            }, duration)
+            timer.unref()
+            runWindow = { grantId: grant.grantId, expiresAt: Date.now() + duration,
+              deadline: performance.now() + duration, generation, timer }
+            await clearing
+          } else await setMode(input.mode)
           store.activity.record('mode_' + input.mode, 'success')
           return response.writeHead(204).end()
         }
@@ -311,7 +363,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
             }
             binding = {
               workspaceId: available.id,
-              capabilities: state.mode === 'edit' ? ['read', 'write'] : ['read'],
+              capabilities: state.mode === 'review' ? ['read'] : ['read', 'write'],
             }
           }
           const decided = (!approve || binding) && issuer?.decidePairing(input.id, input.code, binding)
@@ -407,8 +459,10 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
       const { workspaceHandler } = await import('./files/mcp.mjs')
       const { signal, trackOperation } = admitted
       if (signal.aborted) return
-      const publicationEnabled = canPublishIn(selected)
-      return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation, publicationEnabled)(request, response)
+      const publicationEnabled = state.mode === 'edit' && canPublishIn(selected)
+      const commands = { client: approvals.client, binding: () => commandBinding(grant) }
+      return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation,
+        publicationEnabled, commands)(request, response)
     } catch {
       if (response.headersSent || response.destroyed) return response.destroy()
       return json(response, 500, { error: failure })

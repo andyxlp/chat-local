@@ -53,6 +53,12 @@ const inputSchemas = {
     path, expected_sha256, old_text: { ...text, minLength: 1 }, new_text: text,
     preview: { type: 'boolean' },
   }, ['path', 'expected_sha256', 'old_text', 'new_text']),
+  request_approval: schema({
+    tool: { enum: ['execute_command', 'start_job'] },
+    command: { type: 'string', minLength: 1, maxLength: 8192 },
+    timeout_ms: { type: 'integer', minimum: 1, maximum: 600_000 },
+  }, ['tool', 'command']),
+  approval_status: schema({ id: { type: 'string', pattern: '^[a-f0-9]{48}$' } }),
 }
 const result = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data })
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value))
@@ -145,7 +151,7 @@ async function write(workspace, args, signal, expiresAt, prepared) {
   return { content: [{ type: 'text', text: 'Created file' }], structuredContent: metadata }
 }
 
-export function workspaceHandler(workspace, grant, state, accessSignal, activity, trackOperation, publicationEnabled) {
+export function workspaceHandler(workspace, grant, state, accessSignal, activity, trackOperation, publicationEnabled, commands) {
   return toNodeHandler(createMcpHandler(() => {
     const server = new McpServer({ name: 'ChatLocal', version: '0.0.0' }, { instructions })
     const register = (name, options, capability, operation) => server.registerTool(name, options, (args, extra) => trackOperation(async () => {
@@ -188,6 +194,36 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
     }, 'read', async (_args, signal) => {
       await workspace.info('.', signal)
       return result({ workspaceId: workspace.id })
+    })
+    register('request_approval', {
+      description: 'Request local approval for one command in the approved workspace. The request does not execute the command.',
+      inputSchema: inputSchemas.request_approval, annotations: { readOnlyHint: false },
+    }, 'write', async (args, signal) => {
+      if (!commands.binding()) return failure('RUN_REQUIRED')
+      if (args.tool === 'start_job') return failure('JOBS_DISABLED')
+      await workspace.info('.', signal)
+      signal.throwIfAborted()
+      const binding = commands.binding()
+      if (!binding) return failure('RUN_REQUIRED')
+      try {
+        const request = commands.client.request(binding, {
+          tool: args.tool, command: args.command, cwd: workspace.canonicalPath, timeoutMs: args.timeout_ms ?? 120_000,
+        })
+        if (request.code) return failure(request.code)
+        return result({ code: 'APPROVAL_REQUIRED', ...request })
+      } catch (error) {
+        if (error instanceof TypeError) return failure('INVALID_APPROVAL_ACTION')
+        throw error
+      }
+    })
+    register('approval_status', {
+      description: 'Read the status of your own command approval request.',
+      inputSchema: inputSchemas.approval_status, annotations: { readOnlyHint: true },
+    }, 'write', ({ id }) => {
+      const binding = commands.binding()
+      if (!binding) return failure('RUN_REQUIRED')
+      const status = commands.client.status(binding, id)
+      return status ? result(status) : failure('APPROVAL_UNKNOWN')
     })
     register('read_file', {
       description: 'Read a bounded UTF-8 or BOM-marked UTF-16 file with optional line or byte range.',
