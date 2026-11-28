@@ -119,10 +119,10 @@ async function write(workspace, args, signal, expiresAt, prepared) {
   return { content: [{ type: 'text', text: 'Created file' }], structuredContent: metadata }
 }
 
-export function workspaceHandler(workspace, grant, state, accessSignal, activity) {
+export function workspaceHandler(workspace, grant, state, accessSignal, activity, trackOperation) {
   return toNodeHandler(createMcpHandler(() => {
     const server = new McpServer({ name: 'ChatLocal', version: '0.0.0' }, { instructions })
-    const register = (name, options, capability, operation) => server.registerTool(name, options, async (args, extra) => {
+    const register = (name, options, capability, operation) => server.registerTool(name, options, (args, extra) => trackOperation(async () => {
       const record = outcome => activity.record(name, outcome, grant.clientId)
       const denial = workspaceDenial({
         grant, state, workspaceId: workspace.id, capability, now: Date.now(),
@@ -154,7 +154,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
         if (error instanceof WorkspaceLimit) return failure('LIMIT_EXCEEDED')
         return failure(fileFailureCode(error))
       }
-    })
+    }))
     register('get_current_project', {
       description: 'Return the opaque identifier for the approved current workspace.',
       inputSchema: schema({}), annotations: { readOnlyHint: true },

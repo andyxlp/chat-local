@@ -356,6 +356,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S10/R08/T17/T22 · `feature/chatlocal-v1`, baseline `19814b7`. When a native create helper exits abnormally after the daemon attempts to authorize publication, the write tool reports `OUTCOME_UNKNOWN`. Batch writes report it for the affected item. A definite exclusive-name collision still reports `VERSION_CONFLICT`.
 - The native regression intercepts the commit signal and kills the real helper at the handoff. The previous implementation threw `File unavailable`. The regression now confirms an unknown outcome and verifies cleanup of the private staging bytes with the destination absent in this fixture. The focused test, `npm test` (35/35) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The test covers the native failure boundary. A client disconnect may suppress the error response, and simultaneous daemon and helper loss may leave private staged bytes.
 
+### Wait for file operations during daemon shutdown
+
+- 2026-11-28 · partial R06/R08/T06/T22/T26 · `feature/chatlocal-v1`, baseline `0e17dd9`. Graceful shutdown first pauses access and closes the listeners, then waits for admitted workspace tool callbacks to finish before closing SQLite and releasing the daemon lease.
+- A synthetic OAuth client started a create over loopback. The regression held the native helper's completion notification and previously observed daemon shutdown resolve early, even when the HTTP request handler was tracked. It now verifies that shutdown waits, a second daemon cannot acquire the lease while the first drains, and the canceled create leaves neither a destination nor staged bytes. The focused test, `npm test` (36/36), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Abrupt loss of both processes and native app shutdown remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

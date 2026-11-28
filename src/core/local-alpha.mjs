@@ -68,7 +68,17 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   let modeRevision = 0
   const activeByGrant = new Map()
   const activeByClient = new Map()
+  const pendingWorkspaceOperations = new Set()
   let activeRequests = 0
+  async function trackWorkspaceOperation(operation) {
+    const pending = operation()
+    pendingWorkspaceOperations.add(pending)
+    try {
+      return await pending
+    } finally {
+      pendingWorkspaceOperations.delete(pending)
+    }
+  }
   function cancelGrant(id) {
     for (const controller of activeByGrant.get(id) ?? []) controller.abort()
   }
@@ -322,7 +332,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
       }
       const { workspaceHandler } = await import('./files/mcp.mjs')
       if (signal.aborted) return
-      return await workspaceHandler(selected, grant, state, signal, store.activity)(request, response)
+      return await workspaceHandler(selected, grant, state, signal, store.activity, trackWorkspaceOperation)(request, response)
     } catch {
       if (response.headersSent || response.destroyed) return response.destroy()
       return json(response, 500, { error: failure })
@@ -364,6 +374,8 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         setMode('off')
         try {
           const results = await Promise.allSettled([close(control), close(mcp)])
+          // The transport can unwind before a canceled tool finishes native cleanup.
+          await Promise.allSettled(pendingWorkspaceOperations)
           store.close()
           const failed = results.find(result => result.status === 'rejected')
           if (failed) throw failed.reason

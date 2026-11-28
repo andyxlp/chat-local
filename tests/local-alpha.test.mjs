@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import childProcess, { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
+import { syncBuiltinESMExports } from 'node:module'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chmod, link, mkdtemp, mkdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { connectHarness } from './support/mcp-harness.mjs'
@@ -87,6 +88,76 @@ test('the daemon bounds total active MCP requests across approved clients', { ti
   }
   await delay(50)
   assert.equal((await fetch(service.mcpUrl, { headers: bearers[4] })).status, 405)
+})
+
+test('daemon shutdown waits for an admitted create to settle', { timeout: 5000 }, async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-drain-')
+  const workspace = join(directory, 'workspace')
+  const state = join(directory, 'state')
+  await mkdir(workspace)
+  await mkdir(state, { mode: 0o700 })
+  const clientId = 'drain-fixture'
+  const service = await startLocalAlpha(state, {
+    workspace, client: { client_id: clientId, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' },
+  })
+  t.after(async () => {
+    await service.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const post = (path, payload) => control(join(state, 'control.sock'), path, {
+    method: 'POST', headers: { authorization: service.controlAuthorization }, body: JSON.stringify(payload),
+  })
+  assert.equal((await post('/mode', { mode: 'edit' })).status, 204)
+  const authorization = await pairSyntheticClient({
+    mcpUrl: service.mcpUrl, clientId,
+    decide: async pairing => (await post('/approve', pairing)).status === 204,
+  })
+  const { client } = await connectHarness({ url: service.mcpUrl, authorization })
+  t.after(() => client.close())
+
+  const staged = Promise.withResolvers()
+  const nativeClosed = Promise.withResolvers()
+  const originalSpawn = spawn
+  let releaseClose
+  const intercept = t.mock.method(childProcess, 'spawn', (command, args, options) => {
+    const child = originalSpawn(command, args, options)
+    if (args[0] === 'create') {
+      const emit = child.emit.bind(child)
+      child.emit = (event, ...values) => {
+        if (event !== 'close') return emit(event, ...values)
+        releaseClose = () => emit(event, ...values)
+        nativeClosed.resolve()
+        return true
+      }
+      const end = child.stdin.end.bind(child.stdin)
+      child.stdin.end = (chunk, ...options) => {
+        if (chunk !== 'C') return end(chunk, ...options)
+        staged.resolve()
+        return child.stdin
+      }
+    }
+    return child
+  })
+  syncBuiltinESMExports()
+  try {
+    const writing = client.callTool({ name: 'write_file', arguments: { path: 'pending.txt', content: 'synthetic' } })
+      .catch(error => error)
+    await staged.promise
+    const shutdown = service.close()
+    await nativeClosed.promise
+    assert.equal(await Promise.race([shutdown.then(() => 'closed'), delay(25, 'draining')]), 'draining')
+    await assert.rejects(startLocalAlpha(state), { code: 'EADDRINUSE' })
+    releaseClose()
+    releaseClose = undefined
+    await shutdown
+    await writing
+    await assert.rejects(readFile(join(workspace, 'pending.txt')), { code: 'ENOENT' })
+    assert.equal((await readdir(state)).some(name => name.startsWith('.chatlocal-')), false)
+  } finally {
+    releaseClose?.()
+    intercept.mock.restore()
+    syncBuiltinESMExports()
+  }
 })
 
 test('fresh local service keeps remote disabled and control private', async t => {
