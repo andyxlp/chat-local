@@ -495,6 +495,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(metadataResponse.status, 200)
   const metadata = await metadataResponse.json()
   assert.equal(metadata.issuer, service.mcpUrl.origin)
+  assert.equal(metadata.revocation_endpoint, service.mcpUrl.origin + '/token/revocation')
   assert.ok(metadata.code_challenge_methods_supported.includes('S256'))
   assert.equal(metadata.authorization_response_iss_parameter_supported, true)
   const protectedResource = await (await browser('/.well-known/oauth-protected-resource/mcp')).json()
@@ -754,6 +755,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     assert.equal(busy.status, 429)
     assert.equal(busy.headers.get('retry-after'), '1')
     assert.deepEqual(await busy.json(), { error: 'temporarily_unavailable' })
+    const revocationBusy = await fetch(metadata.revocation_endpoint, {
+      method: 'POST', body: new URLSearchParams({ token: 'unused-fixture-token' }),
+    })
+    assert.equal(revocationBusy.status, 429)
+    assert.deepEqual(await revocationBusy.json(), { error: 'temporarily_unavailable' })
     assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'local fixture')
   } finally {
     for (const { queued } of tokenUploads) queued.destroy()
@@ -1493,6 +1499,18 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const otherTokens = await exchangeOther(secondSecret)
   assert.equal(otherTokens.status, 200)
   const otherBearer = { authorization: 'Bearer ' + (await otherTokens.json()).access_token }
+  const revokeToken = (credential, hint, auth) => fetch(new URL('/token/revocation', service.mcpUrl), {
+    method: 'POST', headers: auth ? { authorization: auth } : undefined,
+    body: new URLSearchParams({ token: credential, token_type_hint: hint, ...(!auth && { client_id: 'fixture-client' }) }),
+  })
+  const basic = secret => 'Basic ' + Buffer.from(secondClientId + ':' + secret).toString('base64')
+  const unrelated = await revokeToken(otherBearer.authorization.slice(7), 'access_token')
+  assert.equal(unrelated.status, 200)
+  assert.equal(await unrelated.text(), '')
+  assert.equal((await revokeToken(otherBearer.authorization.slice(7), 'access_token', basic('wrong'))).status, 401)
+  const foreign = await revokeToken(renewedBearer.authorization.slice(7), 'access_token', basic(secondSecret))
+  assert.equal(foreign.status, 200)
+  assert.equal(await foreign.text(), '')
   const granted = await control(socket, '/grants', { headers: { authorization: service.controlAuthorization } })
   assert.deepEqual(JSON.parse(granted.body).map(grant => grant.clientId).sort(), ['fixture-client', secondClientId])
   const pending = await Promise.all(Array.from({ length: 4 }, () =>
@@ -1686,6 +1704,9 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const resourceMismatch = await refreshAtDifferentResource.json()
   assert.equal(resourceMismatch.error, 'invalid_target')
   assert.equal('access_token' in resourceMismatch || 'refresh_token' in resourceMismatch, false)
+  const wrongResourceRevocation = await revokeToken(newCredentials.refresh_token, 'refresh_token')
+  assert.equal(wrongResourceRevocation.status, 200)
+  assert.equal(await wrongResourceRevocation.text(), '')
   await restartWithRedirects([replacementRedirect])
   assert.equal(service.mcpUrl.href, originalResource)
   const refreshAtOriginalResource = await token('refresh_token', { refresh_token: newCredentials.refresh_token })
@@ -1724,6 +1745,35 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     code: await issueFixtureCode(), code_verifier: verifier, redirect_uri: replacementRedirect,
   })
   assert.equal(reauthorized.status, 200)
-  const reauthorizedBearer = 'Bearer ' + (await reauthorized.json()).access_token
+  const finalTokens = await reauthorized.json()
+  const reauthorizedBearer = 'Bearer ' + finalTokens.access_token
   assert.equal((await call('read_file', { path: 'sample.txt' }, reauthorizedBearer)).content[0].text, 'local fixture')
+  const finalUpload = await startIncompleteUpload(service.mcpUrl, { authorization: reauthorizedBearer })
+  try {
+    await delay(50)
+    const revoked = await revokeToken(finalTokens.refresh_token, 'refresh_token')
+    assert.equal(revoked.status, 200)
+    assert.equal(await revoked.text(), '')
+    assert.equal(await Promise.race([finalUpload.canceled, delay(600, 'still connected', { ref: false })]), 'ECONNRESET')
+  } finally {
+    finalUpload.queued.destroy()
+  }
+  const repeated = await revokeToken(finalTokens.refresh_token, 'refresh_token')
+  assert.equal(repeated.status, 200)
+  assert.equal(await repeated.text(), '')
+  await restartWithRedirects([replacementRedirect])
+  assert.equal((await fetch(service.mcpUrl, { headers: { authorization: reauthorizedBearer } })).status, 401)
+  const afterRestart = await token('refresh_token', { refresh_token: finalTokens.refresh_token })
+  assert.equal(afterRestart.status, 400)
+  assert.equal((await afterRestart.json()).error, 'invalid_grant')
+  const accessRevocationExchange = await token('authorization_code', {
+    code: await issueFixtureCode(), code_verifier: verifier, redirect_uri: replacementRedirect,
+  })
+  assert.equal(accessRevocationExchange.status, 200)
+  const accessFamily = await accessRevocationExchange.json()
+  const revokedAccess = await revokeToken(accessFamily.access_token, 'access_token')
+  assert.equal(revokedAccess.status, 200)
+  assert.equal(await revokedAccess.text(), '')
+  assert.equal((await fetch(service.mcpUrl, { headers: { authorization: 'Bearer ' + accessFamily.access_token } })).status, 401)
+  assert.equal((await token('refresh_token', { refresh_token: accessFamily.refresh_token })).status, 400)
 })

@@ -68,6 +68,15 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
     features: {
       devInteractions: { enabled: false },
       userinfo: { enabled: false },
+      revocation: {
+        enabled: true,
+        async allowedPolicy(_ctx, client, token) {
+          if (!token.grantId || token.clientId !== client.clientId) return false
+          const target = token.kind === 'RefreshToken' ? token.resource : token.aud
+          if (![target].flat().includes(resource.href)) return false
+          return Boolean(matchesRegistration(await workspaceGrants.find(token.grantId), client.clientId))
+        },
+      },
       resourceIndicators: {
         enabled: true,
         defaultResource() {

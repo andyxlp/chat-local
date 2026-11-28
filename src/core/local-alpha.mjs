@@ -326,7 +326,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     const path = request.url.split('?')[0]
     let failure = 'AUTH_UNAVAILABLE'
     try {
-      if (issuer && path === '/token' && request.method === 'POST') {
+      if (issuer && (path === '/token' || path === '/token/revocation') && request.method === 'POST') {
         if (Number(request.headers['content-length']) > maxOAuthFormBody) {
           response.setHeader('Connection', 'close')
           return json(response, 413, { error: 'invalid_request' })
