@@ -322,7 +322,7 @@ test('loopback command approval requires a timed owner Run grant and exact local
   const { client } = await connectHarness({ url: service.mcpUrl, authorization })
   const other = await connectHarness({ url: service.mcpUrl, authorization: otherAuthorization })
   try {
-    const requestArgs = { tool: 'execute_command', command: 'printf synthetic-approval-marker', timeout_ms: 5000 }
+    const requestArgs = { tool: 'execute_command', command: '/bin/sleep 10.2; printf synthetic-approval-marker', timeout_ms: 15_000 }
     const call = (name, args) => client.callTool({ name, arguments: args })
     assert.equal((await call('request_approval', requestArgs)).structuredContent?.code, 'RUN_REQUIRED')
     const beforeRun = Date.now()
@@ -334,11 +334,13 @@ test('loopback command approval requires a timed owner Run grant and exact local
       .structuredContent.code, 'RUN_REQUIRED')
     const requested = await call('request_approval', requestArgs)
     const { id } = requested.structuredContent
+    const execute = { command: requestArgs.command, timeout_ms: requestArgs.timeout_ms, approval_id: id }
     assert.equal(requested.structuredContent.code, 'APPROVAL_REQUIRED')
     assert.equal(JSON.stringify(requested).includes(requestArgs.command), false)
     assert.equal((await control(socket, '/command-approvals')).status, 401)
     assert.equal((await fetch(new URL('/command-approvals', service.mcpUrl), { headers: { authorization } })).status, 404)
     assert.equal((await call('approval_status', { id })).structuredContent.status, 'pending')
+    assert.equal((await call('execute_command', execute)).structuredContent.code, 'APPROVAL_REJECTED')
     assert.equal((await other.client.callTool({ name: 'approval_status', arguments: { id } }))
       .structuredContent.code, 'RUN_REQUIRED')
     const pending = JSON.parse((await owner('/command-approvals')).body)
@@ -348,15 +350,38 @@ test('loopback command approval requires a timed owner Run grant and exact local
     assert.equal((await owner('/command-decide', { id, approved: true })).status, 204)
     assert.equal((await owner('/command-decide', { id, approved: true })).status, 409)
     assert.equal((await call('approval_status', { id })).structuredContent.status, 'approved')
+    assert.equal((await other.client.callTool({ name: 'execute_command', arguments: execute }))
+      .structuredContent.code, 'RUN_REQUIRED')
+    assert.equal((await call('execute_command', { ...execute, command: execute.command + ' altered' }))
+      .structuredContent.code, 'APPROVAL_REJECTED')
+    const simultaneous = await Promise.all([call('execute_command', execute), call('execute_command', execute)])
+    const completed = simultaneous.find(response => !response.isError)
+    assert.deepEqual(completed?.structuredContent, { exitCode: 0, termination: 'exited',
+      stdout: 'synthetic-approval-marker', stderr: '', truncated: false })
+    assert.match(simultaneous.find(response => response.isError).structuredContent.code, /^(APPROVAL_REJECTED|COMMAND_BUSY)$/)
+    assert.equal((await call('execute_command', execute)).structuredContent.code, 'APPROVAL_REJECTED')
     assert.equal((await owner('/activity')).body.includes(requestArgs.command), false)
     assert.equal((await owner('/mode', { mode: 'review' })).status, 204)
     assert.equal((await owner('/mode', { mode: 'run', grantId })).status, 204)
     assert.equal((await call('approval_status', { id })).structuredContent.code, 'APPROVAL_UNKNOWN')
-    assert.equal((await call('request_approval', requestArgs)).structuredContent.code, 'APPROVAL_REQUIRED')
+    const longCommand = 'printf started > started.txt; /bin/sleep 2; printf late > late.txt'
+    const long = (await call('request_approval', { ...requestArgs, command: longCommand })).structuredContent
+    assert.equal(long.code, 'APPROVAL_REQUIRED')
+    assert.equal((await owner('/command-decide', { id: long.id, approved: true })).status, 204)
+    const running = call('execute_command', { ...execute, command: longCommand, approval_id: long.id }).then(
+      () => 'response', error => error.cause?.code ?? error.code ?? error.name,
+    )
+    const deadline = performance.now() + 1500
+    while (performance.now() < deadline && !(await readdir(workspace)).includes('started.txt')) await delay(10)
+    assert.equal(await readFile(join(workspace, 'started.txt'), 'utf8'), 'started')
     assert.equal((await owner('/revoke', { grantId })).status, 204)
+    assert.notEqual(await running, 'response')
     assert.deepEqual(JSON.parse((await owner('/command-approvals')).body), [])
     assert.equal(JSON.parse((await owner('/status')).body).mode, 'edit')
     assert.equal((await fetch(service.mcpUrl, { headers: { authorization } })).status, 401)
+    assert.ok((await other.client.callTool({ name: 'get_current_project', arguments: {} })).structuredContent.workspaceId)
+    await delay(2100)
+    assert.deepEqual(await readdir(workspace), ['started.txt'])
   } finally {
     await Promise.all([client.close(), other.client.close()])
   }

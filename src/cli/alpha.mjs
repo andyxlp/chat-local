@@ -105,7 +105,7 @@ try {
         console.log(await control('/workspace', payload))
       } else if (command === 'mode') console.log(await control('/mode', { mode: first, grantId: second }))
       else if (command === 'command-approvals') {
-        console.log('Native commands use your Mac account permissions and can access other folders and the network. This build records approval only.')
+        console.log('Native commands use your Mac account permissions and can access other folders and the network.')
         console.log(await control('/command-approvals'))
       } else if (command === 'command-approve' || command === 'command-deny') {
         console.log(await control('/command-decide', { id: first, approved: command === 'command-approve' }))

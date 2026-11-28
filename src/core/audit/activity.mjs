@@ -4,7 +4,7 @@ const operations = new Set([
   'pairing_approve', 'pairing_deny', 'grant_revoke', 'mode_off', 'mode_review', 'mode_edit', 'workspace_select', 'get_current_project',
   'read_file', 'read_files', 'write_file', 'write_files', 'edit_file',
   'get_file_info', 'list_directory', 'search_files',
-  'mode_run', 'request_approval', 'approval_status', 'command_approve', 'command_deny',
+  'mode_run', 'request_approval', 'approval_status', 'command_approve', 'command_deny', 'execute_command',
 ])
 const outcomes = new Set(['success', 'denied', 'failed', 'partial'])
 

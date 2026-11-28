@@ -9,6 +9,7 @@ import { assertPrivateState, openWorkspace, recoverStagedWrites } from './files/
 import { acquireControlLease } from './state/control-lease.mjs'
 import { workspaceDenial } from './policy/workspace.mjs'
 import { createCommandApprovals } from './policy/command-approvals.mjs'
+import { runForegroundCommand } from './execution/foreground.mjs'
 
 function listen(server, options) {
   server.listen(options)
@@ -90,6 +91,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   let workspaceRevision = 0
   const approvals = createCommandApprovals()
   let runWindow
+  let foregroundRunning = false
   function closeRunWindow() {
     clearTimeout(runWindow?.timer)
     runWindow = undefined
@@ -460,7 +462,31 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
       const { signal, trackOperation } = admitted
       if (signal.aborted) return
       const publicationEnabled = state.mode === 'edit' && canPublishIn(selected)
-      const commands = { client: approvals.client, binding: () => commandBinding(grant) }
+      const binding = () => commandBinding(grant)
+      const commands = {
+        client: approvals.client, binding,
+        async execute(action, id, executionSignal) {
+          const current = binding()
+          if (!current) return { code: 'RUN_REQUIRED' }
+          if (foregroundRunning) return { code: 'COMMAND_BUSY' }
+          const remaining = current.expiresAt - Date.now()
+          if (remaining <= 0 || executionSignal.aborted) return { code: 'RUN_REQUIRED' }
+          try {
+            if (!approvals.client.consume(current, id, action)) return { code: 'APPROVAL_REJECTED' }
+          } catch (error) {
+            if (error instanceof TypeError) return { code: 'APPROVAL_REJECTED' }
+            throw error
+          }
+          foregroundRunning = true
+          try {
+            response.setTimeout(Math.max(10_000, Math.min(action.timeoutMs, remaining) + 2000))
+            const lifetime = AbortSignal.any([executionSignal, AbortSignal.timeout(remaining)])
+            return await runForegroundCommand(selected, action, lifetime)
+          } finally {
+            foregroundRunning = false
+          }
+        },
+      }
       return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation,
         publicationEnabled, commands)(request, response)
     } catch {

@@ -37,6 +37,14 @@ const pageFields = {
   offset: { type: 'integer', minimum: 0, maximum: 1024 },
   limit: { type: 'integer', minimum: 1, maximum: 100 },
 }
+const commandFields = {
+  command: { type: 'string', minLength: 1, maxLength: 8192 },
+  timeout_ms: { type: 'integer', minimum: 1, maximum: 600_000 },
+}
+const approvalId = { type: 'string', pattern: '^[a-f0-9]{48}$' }
+const commandAction = (workspace, args, tool) => ({
+  tool, command: args.command, cwd: workspace.canonicalPath, timeoutMs: args.timeout_ms ?? 120_000,
+})
 // The SDK compiles each schema object. Keep the validators independent of request policy state.
 const inputSchemas = {
   get_current_project: schema({}),
@@ -55,10 +63,10 @@ const inputSchemas = {
   }, ['path', 'expected_sha256', 'old_text', 'new_text']),
   request_approval: schema({
     tool: { enum: ['execute_command', 'start_job'] },
-    command: { type: 'string', minLength: 1, maxLength: 8192 },
-    timeout_ms: { type: 'integer', minimum: 1, maximum: 600_000 },
+    ...commandFields,
   }, ['tool', 'command']),
-  approval_status: schema({ id: { type: 'string', pattern: '^[a-f0-9]{48}$' } }),
+  approval_status: schema({ id: approvalId }),
+  execute_command: schema({ ...commandFields, approval_id: approvalId }, ['command', 'approval_id']),
 }
 const result = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data })
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value))
@@ -154,7 +162,7 @@ async function write(workspace, args, signal, expiresAt, prepared) {
 export function workspaceHandler(workspace, grant, state, accessSignal, activity, trackOperation, publicationEnabled, commands) {
   return toNodeHandler(createMcpHandler(() => {
     const server = new McpServer({ name: 'ChatLocal', version: '0.0.0' }, { instructions })
-    const register = (name, options, capability, operation) => server.registerTool(name, options, (args, extra) => trackOperation(async () => {
+    const register = (name, options, capability, operation, timeoutMs = 8000) => server.registerTool(name, options, (args, extra) => trackOperation(async () => {
       const record = outcome => activity.record(name, outcome, grant.clientId)
       const denial = workspaceDenial({
         grant, state, workspaceId: workspace.id, capability, now: Date.now(),
@@ -164,7 +172,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
         return failure(denial)
       }
       try {
-        const signals = [accessSignal, AbortSignal.timeout(Math.max(0, Math.min(8000, grant.expiresAt - Date.now())))]
+        const signals = [accessSignal, AbortSignal.timeout(Math.max(0, Math.min(timeoutMs, grant.expiresAt - Date.now())))]
         if (extra.signal) signals.push(extra.signal)
         const signal = AbortSignal.any(signals)
         signal.throwIfAborted()
@@ -206,9 +214,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       const binding = commands.binding()
       if (!binding) return failure('RUN_REQUIRED')
       try {
-        const request = commands.client.request(binding, {
-          tool: args.tool, command: args.command, cwd: workspace.canonicalPath, timeoutMs: args.timeout_ms ?? 120_000,
-        })
+        const request = commands.client.request(binding, commandAction(workspace, args, args.tool))
         if (request.code) return failure(request.code)
         return result({ code: 'APPROVAL_REQUIRED', ...request })
       } catch (error) {
@@ -225,6 +231,23 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       const status = commands.client.status(binding, id)
       return status ? result(status) : failure('APPROVAL_UNKNOWN')
     })
+    register('execute_command', {
+      description: 'Run one exactly approved foreground command with the owner’s macOS account permissions and access outside the workspace.',
+      inputSchema: inputSchemas.execute_command, annotations: { readOnlyHint: false, destructiveHint: true },
+    }, 'write', async (args, signal) => {
+      if (!commands.binding()) return failure('RUN_REQUIRED')
+      await workspace.info('.', signal)
+      signal.throwIfAborted()
+      try {
+        const execution = await commands.execute(commandAction(workspace, args, 'execute_command'), args.approval_id, signal)
+        if (execution.code) return failure(execution.code)
+        const outcome = result(execution)
+        if (execution.termination !== 'exited' || execution.exitCode !== 0) outcome.isError = true
+        return outcome
+      } catch {
+        return failure('COMMAND_UNAVAILABLE')
+      }
+    }, 610_000)
     register('read_file', {
       description: 'Read a bounded UTF-8 or BOM-marked UTF-16 file with optional line or byte range.',
       inputSchema: inputSchemas.read_file, annotations: { readOnlyHint: true },
