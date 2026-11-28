@@ -11,6 +11,11 @@ const helper = fileURLToPath(new URL('../../../build/workspace-file', import.met
 const runHelper = promisify(execFile)
 const unsupportedNameCharacter = /[^\p{L}\p{M}\p{N}_. ()-]/u
 const secretName = /^(?:id_(?:rsa|dsa|ed25519|ecdsa)(?:\.|$)|authorized_keys$)|(?:password|secret|credential|token|keychain)|\.(?:env|pem|key|p12|pfx|kdbx)$/i
+const browserStoreNames = new Set([
+  'cookies', 'extension cookies', 'local state', 'login data', 'login data for account', 'web data',
+  'current session', 'last session', 'current tabs', 'last tabs', 'sessions_encrypted',
+  'key3.db', 'key4.db', 'logins.json', 'cookies.sqlite', 'sessionstore.jsonlz4', 'sessionstore-backups',
+])
 
 export class WorkspaceConflict extends Error {}
 export class WorkspaceLimit extends Error {}
@@ -44,7 +49,9 @@ export async function recoverStagedWrites(stateArgs, journal) {
 
 function protectedName(name) {
   const normalized = name.normalize('NFKC')
-  return normalized.startsWith('.') || /^(?:Library|node_modules)$/i.test(normalized) || secretName.test(normalized)
+  const storeName = normalized.toLowerCase().replace(/-(?:journal|wal|shm)$/u, '')
+  return normalized.startsWith('.') || /^(?:Library|node_modules)$/i.test(normalized) || secretName.test(normalized) ||
+    browserStoreNames.has(storeName) || /^(?:session|tabs|apps)_\d+$/u.test(storeName)
 }
 
 function visibleName(name) {

@@ -80,6 +80,7 @@ function selectRange({ content, byteRange }, args) {
 }
 
 async function search(workspace, args, signal) {
+  const base = args.path === '.' ? '' : (args.path ?? '')
   const matchCap = 1024
   const wanted = Math.min((args.offset ?? 0) + (args.limit ?? 50) + 1, matchCap)
   const matches = []
@@ -104,33 +105,31 @@ async function search(workspace, args, signal) {
         await walk(name ? name + '/' + child.name : child.name, child)
         if (limitReached || matches.length === wanted) break
       }
-    } else if (entry.size <= byteLimit) {
+      return
+    }
+    let content
+    try {
+      if (entry.size > byteLimit) throw new WorkspaceLimit()
       if (++files > 128) {
         limitReached = true
         return
       }
-      let content
-      try {
-        content = decodeWorkspaceText(await workspace.read(name, signal)).content
-      } catch {
-        signal.throwIfAborted()
-        return
+      content = decodeWorkspaceText(await workspace.read(name, signal)).content
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof WorkspaceLimit) {
+        if (name === base) throw error
+        incompleteTraversal = true
       }
-      const lines = content.split(/\r\n|[\r\n]/u)
-      for (const [index, line] of lines.entries()) {
-        if (line.includes(args.query)) matches.push({ path: name, line: index + 1, text: line.trim().slice(0, 200) })
-        if (matches.length === wanted) break
-      }
+      return
+    }
+    const lines = content.split(/\r\n|[\r\n]/u)
+    for (const [index, line] of lines.entries()) {
+      if (line.includes(args.query)) matches.push({ path: name, line: index + 1, text: line.trim().slice(0, 200) })
+      if (matches.length === wanted) break
     }
   }
-  const base = args.path === '.' ? '' : (args.path ?? '')
-  try {
-    await walk(base, base ? await workspace.info(base, signal) : null)
-  } catch (error) {
-    signal.throwIfAborted()
-    if (!(error instanceof WorkspaceLimit)) throw error
-    limitReached = true
-  }
+  await walk(base, base ? await workspace.info(base, signal) : null)
   return { ...page(matches, args), truncated: incompleteTraversal || limitReached || matches.length === matchCap }
 }
 

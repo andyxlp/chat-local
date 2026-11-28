@@ -962,6 +962,36 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     { code: 'LIMIT_EXCEEDED' }, { code: 'FILE_UNAVAILABLE' }, { code: 'FILE_UNAVAILABLE' },
   ])
   assert.equal(oversizedBatch.structuredContent.files[3].content, 'local fixture')
+  assert.deepEqual((await call('search_files', { path: 'notes/large.dat', query: 'search fixture' })).structuredContent,
+    { code: 'LIMIT_EXCEEDED' })
+  const profile = 'profile-fixture'
+  await mkdir(join(workspace, profile))
+  const protectedStores = ['Login Data', 'Cookies-wal', 'Ｌｏｇｉｎ Ｄａｔａ-shm', 'key4.db', 'logins.json',
+    'cookies.sqlite-journal', 'sessionstore.jsonlz4', 'Session_1234567890']
+  for (const name of protectedStores) {
+    const path = `${profile}/${name}`
+    await writeFile(join(workspace, path), 'synthetic store marker')
+    assert.deepEqual((await call('read_file', { path })).structuredContent, { code: 'FILE_UNAVAILABLE' })
+    assert.deepEqual((await call('get_file_info', { path })).structuredContent, { code: 'FILE_UNAVAILABLE' })
+    assert.deepEqual((await call('search_files', { path, query: 'synthetic store marker' })).structuredContent,
+      { code: 'FILE_UNAVAILABLE' })
+  }
+  await writeFile(join(workspace, profile, 'Cookies Guide.txt'), 'synthetic store marker')
+  assert.deepEqual((await call('list_directory', { path: profile })).structuredContent.entries.map(entry => entry.name),
+    ['Cookies Guide.txt'])
+  assert.deepEqual((await call('search_files', { path: profile, query: 'synthetic store marker' })).structuredContent, {
+    entries: [{ path: `${profile}/Cookies Guide.txt`, line: 1, text: 'synthetic store marker' }],
+    next_offset: null, truncated: false,
+  })
+  assert.equal((await call('write_file', { path: 'Login Data', content: 'denied fixture' })).structuredContent.code,
+    'FILE_UNAVAILABLE')
+  await assert.rejects(stat(join(workspace, 'Login Data')), { code: 'ENOENT' })
+  await writeFile(join(workspace, profile, 'large.txt'), 'x'.repeat(256 * 1024 + 1))
+  const boundedSearch = (await call('search_files', { path: profile, query: 'synthetic store marker' })).structuredContent
+  assert.deepEqual(boundedSearch, {
+    entries: [{ path: `${profile}/Cookies Guide.txt`, line: 1, text: 'synthetic store marker' }],
+    next_offset: null, truncated: true,
+  })
   for (const path of ['notes', 'link.txt', 'hardlink.txt', 'notes/credentials.txt', 'notes/pipe.txt']) {
     assert.equal((await call('get_file_info', { path, include_sha256: true })).structuredContent.code,
       'FILE_UNAVAILABLE')
