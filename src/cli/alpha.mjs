@@ -54,7 +54,7 @@ try {
   if (error.code === 'EADDRINUSE') {
     console.error('ChatLocal startup failed. The loopback port or control socket is in use.')
   } else if (error instanceof OAuthStateUnavailable) {
-    console.error('ChatLocal startup failed. The OAuth state database could not be opened or verified. Preserve the state directory for recovery.')
+    console.error('ChatLocal startup failed. The OAuth state database could not be opened or verified. Preserve the state directory and follow OAuth state recovery in the README.')
   } else {
     console.error('ChatLocal startup failed. Check the local client registration and directories.')
   }

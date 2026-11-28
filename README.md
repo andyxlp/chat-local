@@ -50,6 +50,12 @@ When a batch reaches its work deadline, its response preserves completed results
 
 The alpha binds only to loopback. Keep it there until the security gates pass.
 
+### OAuth state recovery
+
+If startup reports that the OAuth database could not be verified, keep the original state directory for recovery. To start fresh while keeping the same loopback URL, create a separate directory with mode `0700`. Place the trusted client registration there as a mode `0600` file. Leave the old OAuth database and its sidecar files in the original directory.
+
+Start the alpha with the new state directory, the workspace you want to share, the registration in the new directory, and the original port. It starts Off. When you enable Review or Edit, pair again and approve the new request locally. The new state starts without the old grants, remembered workspace, or activity history. Keep using the new directory for future launches. A repaired old database can still hold its original grants.
+
 ## Provenance
 
 Forked from mrkaylabs/easy-mcp, MIT licensed. Original source at commit 2c94bed8be2594b0759e9bee04b62b205c564fe4 is preserved verbatim as inert text under [reference/easy-mcp-v2.3.1](reference/easy-mcp-v2.3.1/README.md) and in Git history. License and attribution are retained. ChatLocal has separate application identity and storage; the GitHub repository slug may still be easy-mcp until the owner renames it in Settings.

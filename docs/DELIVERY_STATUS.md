@@ -376,6 +376,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F06/S08/S16/T08/T17 · `feature/chatlocal-v1`, baseline `c0b6501`. A directory that exceeds the native scan budget now returns paginated, approved entries with `truncated: true`. The helper still validates the workspace, directory and private state before accepting the result. A null continuation after truncation marks the end of the collected entries. Recursive search retains its bounded traversal.
 - The authenticated fixture covers a directory with 1,024 child directories. It verifies two ordered pages, the final page without a continuation, and the truncation marker on each. The same fixture covers an ordinary listing and the separate search cap. The focused test, `npm test` (36/36), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Listing beyond the per-directory scan cap and snapshot pagination remain open.
 
+### Recover by reauthorizing with fresh OAuth state
+
+- 2026-11-28 · partial S05/S16/R07/T05/T22 · `feature/chatlocal-v1`, baseline `0f1713d`. The startup error now points the owner to the documented recovery flow. The owner keeps the old state directory and starts with a new private state directory on the original loopback port. Access starts Off and requires a new pairing approval.
+- A synthetic fixture creates an approved grant, damages the old store, verifies fail-closed startup, and relaunches the CLI with the new state directory on the same loopback URL. It confirms the old bearer is denied before and after reapproval, the new bearer reads the fixture, and the damaged database remains byte-for-byte unchanged during recovery. Focused tests, `npm test` (37/37), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Native recovery UI and the hosted client's reauthorization behavior remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

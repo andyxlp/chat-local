@@ -8,6 +8,9 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { startLocalAlpha } from '../src/core/local-alpha.mjs'
+import { requestControl } from '../src/cli/control.mjs'
+import { fixtureRedirect, pairSyntheticClient } from '../scripts/synthetic-oauth.mjs'
+import { connectHarness } from './support/mcp-harness.mjs'
 
 const run = promisify(execFile)
 const entry = fileURLToPath(new URL('../src/cli/alpha.mjs', import.meta.url))
@@ -126,7 +129,7 @@ test('alpha refuses to start with corrupt OAuth state and preserves it for recov
   await assert.rejects(run(process.execPath, [entry, state, workspace, clientPath]), error => {
     assert.equal(error.code, 1)
     assert.equal(error.stdout, '')
-    assert.equal(error.stderr, 'ChatLocal startup failed. The OAuth state database could not be opened or verified. Preserve the state directory for recovery.\n')
+    assert.equal(error.stderr, 'ChatLocal startup failed. The OAuth state database could not be opened or verified. Preserve the state directory and follow OAuth state recovery in the README.\n')
     return true
   })
   await assert.rejects(startLocalAlpha(state, { workspace }))
@@ -161,6 +164,74 @@ test('alpha refuses to start with corrupt OAuth state and preserves it for recov
     assert.equal((await fetch(repaired.mcpUrl)).status, 401)
   } finally {
     await repaired.close()
+  }
+})
+
+test('recovering to fresh state on the original resource requires a new approval', { timeout: 5000 }, async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-reauthorize-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const workspace = join(directory, 'workspace')
+  const oldState = join(directory, 'state')
+  const newState = join(directory, 'new-state')
+  await mkdir(workspace)
+  await mkdir(oldState, { mode: 0o700 })
+  await writeFile(join(workspace, 'sample.txt'), 'recovery fixture')
+  const clientId = 'recovery-fixture'
+  const clientRegistration = { client_id: clientId, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' }
+  const initial = await startLocalAlpha(oldState, { workspace, client: clientRegistration })
+  const pair = async (service, state) => {
+    const ownerPost = (path, payload) => requestControl(join(state, 'control.sock'), service.controlAuthorization, path, payload)
+    assert.equal((await ownerPost('/mode', { mode: 'review' })).status, 204)
+    return pairSyntheticClient({
+      mcpUrl: service.mcpUrl, clientId,
+      decide: async ({ id, code }) => (await ownerPost('/approve', { id, code })).status === 204,
+    })
+  }
+  let oldAuthorization
+  try {
+    oldAuthorization = await pair(initial, oldState)
+    assert.equal((await fetch(initial.mcpUrl, { headers: { authorization: oldAuthorization } })).status, 405)
+  } finally {
+    await initial.close()
+  }
+
+  const damaged = join(oldState, 'oauth.sqlite')
+  const db = new DatabaseSync(damaged)
+  try {
+    db.prepare('INSERT INTO oauth_records (model, id, payload, expires) VALUES (?, ?, ?, ?)')
+      .run('WorkspaceGrant', 'synthetic-damage', 'invalid state', Math.floor(Date.now() / 1000) + 60)
+  } finally {
+    db.close()
+  }
+  const port = Number(initial.mcpUrl.port)
+  await assert.rejects(startLocalAlpha(oldState, { workspace, port, client: clientRegistration }))
+  const preserved = await readFile(damaged)
+  await mkdir(newState, { mode: 0o700 })
+  const registrationPath = join(newState, 'client.json')
+  await writeFile(registrationPath, JSON.stringify(clientRegistration), { mode: 0o600 })
+  const launch = run(process.execPath, [entry, newState, workspace, registrationPath, String(port)], { timeout: 3000 })
+  launch.child.stdin.end('status\nquit\n')
+  const { stdout } = await launch
+  assert.ok(stdout.includes(initial.mcpUrl.href))
+  assert.match(stdout, /"remoteEnabled":false/)
+  const recovered = await startLocalAlpha(newState, { workspace, port, client: clientRegistration })
+  try {
+    assert.equal(recovered.mcpUrl.href, initial.mcpUrl.href)
+    const status = await requestControl(join(newState, 'control.sock'), recovered.controlAuthorization, '/status')
+    assert.equal(JSON.parse(status.body).remoteEnabled, false)
+    assert.equal((await fetch(recovered.mcpUrl, { headers: { authorization: oldAuthorization } })).status, 401)
+    const authorization = await pair(recovered, newState)
+    assert.equal((await fetch(recovered.mcpUrl, { headers: { authorization: oldAuthorization } })).status, 401)
+    const { client } = await connectHarness({ url: recovered.mcpUrl, authorization })
+    try {
+      const result = await client.callTool({ name: 'read_file', arguments: { path: 'sample.txt' } })
+      assert.equal(result.content[0].text, 'recovery fixture')
+    } finally {
+      await client.close()
+    }
+    assert.deepEqual(await readFile(damaged), preserved)
+  } finally {
+    await recovered.close()
   }
 })
 
