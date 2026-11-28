@@ -531,6 +531,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F17/S08/T08 · `feature/chatlocal-v1`, baseline `926b01a`. `get_current_project` checks the approved directory through the existing native metadata path before returning its opaque identifier. An unavailable root returns `FILE_UNAVAILABLE`.
 - The authorized loopback fixture previously returned the workspace ID after the directory was moved. It now checks a missing root, a replacement directory, and a symlink back to the original. It also verifies that restoring the original directory and resuming Review restores the same ID. `npm test` (51/51) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1).
 
+### Verify a concurrent create preserves the winning file
+
+- 2026-11-28 · partial F03/S08/S10/T08/T10/T17 · `feature/chatlocal-v1`, baseline `9f103fe`. A native fixture pauses ChatLocal after staging and publishes an owner file at the intended destination. It asserts a conflict, preserves the owner's inode, mode, modification time and bytes, and verifies cleanup of ChatLocal's stage. The authenticated loopback test also compares the winning client response and its hash to the bytes on disk after two concurrent writes.
+- `npm test` (52/52) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This check covers exclusive creation after the destination becomes occupied. Expected-version in-place replacement remains open.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

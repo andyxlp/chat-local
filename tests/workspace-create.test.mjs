@@ -162,6 +162,23 @@ test('native create denies an occupied symlink without changing the entry or its
   })
 })
 
+test('native create preserves a file published by the owner after staging', async t => {
+  await withStagedCreate(t, async ({ root, state, finish }) => {
+    const destination = join(root, 'new.txt')
+    const ownerBytes = Buffer.from('owner edit while ChatLocal was staging')
+    await writeFile(destination, ownerBytes, { flag: 'wx', mode: 0o640 })
+    const before = await lstat(destination, { bigint: true })
+
+    assert.deepEqual(await finish('C'), [2, null])
+    const after = await lstat(destination, { bigint: true })
+    assert.equal(after.ino, before.ino)
+    assert.equal(after.mode, before.mode)
+    assert.equal(after.mtimeNs, before.mtimeNs)
+    assert.deepEqual(await readFile(destination), ownerBytes)
+    assert.deepEqual(await readdir(state), [])
+  })
+})
+
 test('the workspace declines commit for an expired or canceled create', async t => {
   const temp = await mkdtemp('/tmp/chatlocal-create-expiry-')
   t.after(() => rm(temp, { force: true, recursive: true }))

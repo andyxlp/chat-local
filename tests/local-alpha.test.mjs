@@ -1017,6 +1017,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     call('write_file', { path: 'race.txt', content })))
   assert.equal(race.filter(result => !result.isError).length, 1)
   assert.equal(race.filter(result => result.structuredContent.code === 'VERSION_CONFLICT').length, 1)
+  const winningBytes = await readFile(join(workspace, 'race.txt'))
+  assert.equal(winningBytes.toString(), race[0].isError ? 'second' : 'first')
+  assert.equal(race.find(result => !result.isError).structuredContent.sha256,
+    createHash('sha256').update(winningBytes).digest('hex'))
+  assert.equal((await readdir(state)).some(name => name.startsWith('.chatlocal-')), false)
   assert.equal((await call('write_file', { path: 'sample.txt', content: 'overwrite' })).structuredContent.code,
     'VERSION_CONFLICT')
   const expected_sha256 = createHash('sha256').update('local fixture').digest('hex')
