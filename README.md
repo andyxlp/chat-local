@@ -20,6 +20,8 @@ The owner wants ChatGPT as the verified v1 client, with a standards-based path f
 
 Use the Node version in `.nvmrc`. Run `npm ci --ignore-scripts`, `npm test` and `npm run benchmark`. The harness binds an ephemeral IPv4 loopback port and reads a fixture created for each run. Run `npm run benchmark:daemon` for five standalone daemon starts and ten minutes of idle RSS/CPU samples in Off mode. After `npm run build:native`, run `npm run benchmark:daemon -- 600 10 review` to measure an idle daemon with a synthetic OAuth grant and verified MCP reads before and after the idle interval.
 
+Run `npm run benchmark:daemon -- 90 5 load` for a paced loopback workload of up to four concurrent authenticated reads every 250 ms. The report includes verified read counts, read latency, and daemon RSS and CPU samples.
+
 On a macOS host that permits `sandbox-exec`, run `sh scripts/check-loopback-network.sh` after building the native helper. It verifies the synthetic approval demo while the OS denies non-loopback networking.
 
 ## Try the loopback demo

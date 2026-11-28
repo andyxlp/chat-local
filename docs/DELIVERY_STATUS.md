@@ -481,6 +481,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S04/S06/S08/S13/S20/T03/T06/T08/T10 · `feature/chatlocal-v1`, baseline `fdd6a85`. After the provider generates a code and before releasing the browser response, ChatLocal reopens the approved workspace and checks the selected directory identity again. If it is unavailable, the unfinished grant and code are canceled. Existing grants retain their separate policy and file guards.
 - The loopback fixture moves the workspace after owner approval and browser handoff. The callback previously returned an authorization redirect. It now returns 410 with no redirect or new active grant. `npm test` (50/50) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The native helper still checks containment on each file operation.
 
+### Measure the standalone daemon under authenticated read load
+
+- 2026-11-28 · partial S16/T14/T27/A18 · `feature/chatlocal-v1`, baseline `ace7e95`. `npm run --silent benchmark:daemon -- 90 5 load` paced batches of four OAuth-authorized MCP reads at 250 ms intervals in Review. The SDK client ran outside the measured daemon. The load driver verified every response against the fixture and read again after the timed run.
+- On Apple M1 (macOS 26.5.2, Node 26.13.1), the run verified 1,432 reads over 90.003 seconds. Read latency was 36.3 ms median and 112.6 ms p95. Across 19 samples, daemon RSS was 144.9 MB median and 186.9 MB p95. Mean daemon CPU was 15.23% of one core. Five daemon starts had 234 ms median and 348 ms max readiness. `npm test` (51/51) and `git diff --check` passed. This active synthetic run does not measure helper CPU, app and tunnel resources, peak memory between samples, or a long-duration trend. The idle targets apply to the earlier idle runs.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

@@ -8,16 +8,16 @@ import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
-const idleSeconds = Number(process.argv[2] ?? 600)
+const durationSeconds = Number(process.argv[2] ?? 600)
 const warmupSeconds = Number(process.argv[3] ?? 10)
 const mode = process.argv[4] ?? 'off'
-if (!Number.isInteger(idleSeconds) || idleSeconds < 1 || idleSeconds > 3600 ||
+if (!Number.isInteger(durationSeconds) || durationSeconds < 1 || durationSeconds > 3600 ||
     !Number.isInteger(warmupSeconds) || warmupSeconds < 0 || warmupSeconds > 60 ||
-    !['off', 'review'].includes(mode) || (mode === 'review' && idleSeconds > 600)) {
-  throw new Error('Usage: npm run benchmark:daemon -- [idle seconds 1–3600] [warmup seconds 0–60] [off|review]\nReview mode supports up to 600 idle seconds.')
+    !['off', 'review', 'load'].includes(mode) || (mode !== 'off' && durationSeconds > 600)) {
+  throw new Error('Usage: npm run benchmark:daemon -- [duration seconds 1–3600] [warmup seconds 0–60] [off|review|load]\nReview and load support up to 600 seconds.')
 }
 
-const sampleIntervalMs = Math.min(5000, idleSeconds * 1000)
+const sampleIntervalMs = Math.min(5000, durationSeconds * 1000)
 const worker = fileURLToPath(new URL('./benchmark-daemon-worker.mjs', import.meta.url))
 
 async function reply(child, command) {
@@ -40,14 +40,7 @@ function percentile(values, fraction) {
   return ordered[Math.ceil(ordered.length * fraction) - 1]
 }
 
-async function measureIdle(child) {
-  await delay(warmupSeconds * 1000)
-  const samples = [await reply(child, 'sample')]
-  const deadline = performance.now() + idleSeconds * 1000
-  while (performance.now() < deadline) {
-    await delay(Math.max(0, Math.min(sampleIntervalMs, deadline - performance.now())))
-    samples.push(await reply(child, 'sample'))
-  }
+function summarizeSamples(samples) {
   const first = samples[0]
   const last = samples.at(-1)
   const durationMs = last.atMs - first.atMs
@@ -59,6 +52,42 @@ async function measureIdle(child) {
     rssMedianBytes: percentile(rss, 0.5),
     rssP95Bytes: percentile(rss, 0.95),
     meanCpuPercent: (last.cpuUs - first.cpuUs) / (durationMs * 10),
+  }
+}
+
+async function measureIdle(child) {
+  await delay(warmupSeconds * 1000)
+  const samples = [await reply(child, 'sample')]
+  const deadline = performance.now() + durationSeconds * 1000
+  while (performance.now() < deadline) {
+    await delay(Math.max(0, Math.min(sampleIntervalMs, deadline - performance.now())))
+    samples.push(await reply(child, 'sample'))
+  }
+  return summarizeSamples(samples)
+}
+
+async function measureLoad(child, read) {
+  await delay(warmupSeconds * 1000)
+  const concurrentReads = 4
+  const batchIntervalMs = 250
+  const samples = [await reply(child, 'sample')]
+  const start = performance.now()
+  const deadline = start + durationSeconds * 1000
+  const readMs = []
+  let nextSample = start + sampleIntervalMs
+  while (performance.now() < deadline) {
+    const started = performance.now()
+    readMs.push(...await Promise.all(Array.from({ length: concurrentReads }, read)))
+    if (performance.now() >= nextSample && nextSample < deadline) {
+      samples.push(await reply(child, 'sample'))
+      nextSample += sampleIntervalMs
+    }
+    await delay(Math.max(0, Math.min(deadline, started + batchIntervalMs) - performance.now()))
+  }
+  samples.push(await reply(child, 'sample'))
+  return {
+    ...summarizeSamples(samples), concurrentReads, batchIntervalMs, verifiedReads: readMs.length,
+    readMedianMs: percentile(readMs, 0.5), readP95Ms: percentile(readMs, 0.95),
   }
 }
 
@@ -93,6 +122,10 @@ async function measureReview(child, state, { clientId, mcpUrl, controlAuthorizat
     await client.connect(transport, { timeout: 5000 })
     const connectMs = performance.now() - connected
     const firstReadMs = await read()
+    if (mode === 'load') {
+      const load = await measureLoad(child, read)
+      return { connectMs, firstReadMs, load, postLoadReadMs: await read() }
+    }
     const idle = await measureIdle(child)
     const postIdleReadMs = await read()
     return { connectMs, firstReadMs, idle, postIdleReadMs }
@@ -107,13 +140,13 @@ let measurement
 try {
   const workspace = join(directory, 'workspace')
   await mkdir(workspace, { mode: 0o700 })
-  if (mode === 'review') await writeFile(join(workspace, 'sample.txt'), fixture, { mode: 0o600 })
+  if (mode !== 'off') await writeFile(join(workspace, 'sample.txt'), fixture, { mode: 0o600 })
   for (let run = 0; run < 5; run++) {
     const state = join(directory, 'state-' + run)
     await mkdir(state, { mode: 0o700 })
     const started = performance.now()
     const measure = run === 4
-    const child = fork(worker, [state, workspace, measure ? mode : 'off'], {
+    const child = fork(worker, [state, workspace, measure && mode !== 'off' ? 'review' : 'off'], {
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execArgv: [],
     })
     const exited = once(child, 'exit')
@@ -122,7 +155,7 @@ try {
       if (!ready.ready) throw new Error('Benchmark daemon did not report readiness')
       coldStartsMs.push(performance.now() - started)
       if (measure) {
-        measurement = mode === 'review' ? await measureReview(child, state, ready) : { idle: await measureIdle(child) }
+        measurement = mode === 'off' ? { idle: await measureIdle(child) } : await measureReview(child, state, ready)
       }
     } finally {
       if (child.connected) child.send('stop')
@@ -137,9 +170,9 @@ try {
 
 console.log(JSON.stringify({
   scope: 'Standalone loopback daemon',
-  configuration: mode === 'review'
-    ? 'Synthetic workspace, Review mode with one OAuth grant and verified MCP reads, no background jobs'
-    : 'Synthetic workspace and OAuth registration, Off mode, no grants or background jobs',
+  configuration: mode === 'off'
+    ? 'Synthetic workspace and OAuth registration, Off mode, no grants or background jobs'
+    : 'Synthetic workspace, Review mode with one OAuth grant and verified MCP reads, no background jobs',
   runtime: { node: process.version, platform: process.platform, arch: process.arch, kernel: release(), cpu: cpus()[0]?.model },
   coldStartsMs,
   coldStartMedianMs: percentile(coldStartsMs, 0.5),
