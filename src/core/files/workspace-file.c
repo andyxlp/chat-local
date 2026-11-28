@@ -70,9 +70,15 @@ static int discard_staged_file(int stage, const char *name, dev_t device, const 
     uintmax_t expected = strtoumax(inode, NULL, 10);
     if (!staging_name(name) || strspn(inode, "0123456789") != strlen(inode) || errno || !expected) return 1;
     if (fstatat(stage, name, &entry, AT_SYMLINK_NOFOLLOW)) return errno != ENOENT;
+    if (entry.st_dev != device || (uintmax_t)entry.st_ino != expected) return 4;
     if (!S_ISREG(entry.st_mode) || (entry.st_mode & 0777) != 0600 || entry.st_nlink != 1 ||
-        entry.st_uid != getuid() || entry.st_dev != device || (uintmax_t)entry.st_ino != expected) return 1;
-    return unlinkat(stage, name, 0) != 0;
+        entry.st_uid != getuid()) return 1;
+    int fd = openat(stage, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_EXLOCK | O_CLOEXEC);
+    if (fd < 0) return 1;
+    int result = fstat(fd, &entry) || (uintmax_t)entry.st_ino != expected || entry.st_dev != device ||
+        !same_named_stage(stage, name, fd) || unlinkat(stage, name, 0);
+    close(fd);
+    return result;
 }
 
 static ssize_t read_bounded(int fd, unsigned char *buffer) {
@@ -213,6 +219,11 @@ static int same_directory(int root, const char *path, dev_t device, int director
 }
 
 int main(int argc, char **argv) {
+    if (argc == 7 && !strcmp(argv[1], "discard")) {
+        struct stat approved = directory_identity(argv[3], argv[4]);
+        int stage = open_private_state(argv[2], &approved);
+        return stage < 0 ? 1 : discard_staged_file(stage, argv[5], approved.st_dev, argv[6]);
+    }
     if (argc == 5 && !strcmp(argv[1], "check-state")) {
         struct stat approved = directory_identity(argv[3], argv[4]);
         int state = open_private_state(argv[2], &approved);
@@ -224,8 +235,7 @@ int main(int argc, char **argv) {
     const char *action = argv[1], *root = argv[2], *name = argv[8];
     int list = !strcmp(action, "list");
     int create = !strcmp(action, "create");
-    int discard = !strcmp(action, "discard");
-    if (argc != (create ? 11 : discard ? 10 : 9)) return 1;
+    if (argc != (create ? 11 : 9)) return 1;
     int info = !strcmp(action, "info");
     int root_info = info && !strcmp(name, ".");
     if (strlen(name) > 512 || (create && !safe_name(name))) return 1;
@@ -233,7 +243,6 @@ int main(int argc, char **argv) {
     struct stat staging_identity = directory_identity(argv[6], argv[7]);
     int stage = open_private_state(staging, &staging_identity);
     if (stage < 0) return 1;
-    if (discard) return discard_staged_file(stage, name, staging_identity.st_dev, argv[9]);
     struct stat approved = directory_identity(argv[3], argv[4]);
     int rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
     if (rootfd < 0 || !same_root(rootfd, root, &approved)) return 1;
@@ -309,7 +318,7 @@ int main(int argc, char **argv) {
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return 1;
     const char *temp = argv[10];
     if (!staging_name(temp)) return 1;
-    int fd = openat(stage, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    int fd = openat(stage, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_EXLOCK | O_CLOEXEC, 0600);
     if (fd < 0) return 1;
     // The daemon authorizes the rename only after staging and a fresh cancellation check.
     int success = !write_all(fd, buffer, size) && !fsync(fd) &&

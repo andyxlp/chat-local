@@ -50,6 +50,7 @@ function initializeStore(db, onGrantRevoked) {
     CREATE TABLE IF NOT EXISTS workspace_selection (
       slot INTEGER PRIMARY KEY CHECK (slot = 1), path TEXT NOT NULL, workspace_id TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS staged_writes (name TEXT PRIMARY KEY, inode TEXT NOT NULL) STRICT;
   `)
   const invalidPayload = db.prepare(`
     SELECT 1 FROM oauth_records
@@ -74,6 +75,11 @@ function initializeStore(db, onGrantRevoked) {
   const bindings = `${select} WHERE model = 'WorkspaceGrant'`
   for (const row of db.prepare(bindings).iterate()) decode(row, 'WorkspaceGrant')
   const activity = openActivity(db)
+  const markStage = db.prepare(`
+    INSERT INTO staged_writes (name, inode) SELECT ?, ? WHERE (SELECT count(*) FROM staged_writes) < 64
+  `)
+  const stagedWrites = db.prepare('SELECT name, inode FROM staged_writes ORDER BY rowid LIMIT 64')
+  const clearStage = db.prepare('DELETE FROM staged_writes WHERE name = ? AND inode = ?')
   const find = db.prepare(`${select} WHERE model = ? AND id = ? AND expires > ?`)
   const findUid = db.prepare(`${select} WHERE model = ? AND uid = ? AND expires > ?`)
   const findUserCode = db.prepare(`${select} WHERE model = ? AND user_code = ? AND expires > ?`)
@@ -148,6 +154,13 @@ function initializeStore(db, onGrantRevoked) {
   return {
     Adapter,
     activity,
+    stagingJournal: {
+      add(name, inode) {
+        if (markStage.run(name, inode).changes !== 1) throw new Error('Staging recovery journal is full')
+      },
+      entries: () => stagedWrites.all(),
+      remove: (name, inode) => clearStage.run(name, inode),
+    },
     workspaceSelection: () => selectedWorkspace.get(),
     rememberWorkspace: workspace => workspace ? saveWorkspace.run(workspace.canonicalPath, workspace.id) : clearWorkspace.run(),
     listGrants: () => listBindings.all(now()).map(row => decode(row, 'WorkspaceGrant')),

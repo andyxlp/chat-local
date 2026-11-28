@@ -17,9 +17,28 @@ export class WorkspaceOutcomeUnknown extends Error {}
 
 export async function assertPrivateState(path, identity) {
   const canonical = await realpath(path)
-  await runHelper(helper, ['check-state', canonical, String(identity.dev), String(identity.ino)], {
+  const stateArgs = [canonical, String(identity.dev), String(identity.ino)]
+  await runHelper(helper, ['check-state', ...stateArgs], {
     timeout: 3000, env: {},
   }).catch(() => { throw new Error('State directory must be owner-only with mode 0700 and no extended ACL') })
+  return stateArgs
+}
+
+async function discardStage(stateArgs, name, inode) {
+  try {
+    await runHelper(helper, ['discard', ...stateArgs, name, inode], { env: {}, timeout: 1000 })
+    return true
+  } catch (error) {
+    return error.code === 4 // The recorded identity is no longer at the staging name.
+  }
+}
+
+export async function recoverStagedWrites(stateArgs, journal) {
+  const deadline = performance.now() + 2000
+  for (const { name, inode } of journal.entries()) {
+    if (performance.now() >= deadline) break
+    if (await discardStage(stateArgs, name, inode)) journal.remove(name, inode)
+  }
 }
 
 function protectedName(name) {
@@ -43,9 +62,9 @@ function decodeEntries(buffer, allowRoot = false) {
   }).filter(entry => visibleName(entry.name) || (allowRoot && entry.name === '.' && entry.type === 'directory'))
 }
 
-export async function openWorkspace(path, stateDirectory) {
+export async function openWorkspace(path, stateDirectory, { stagingJournal, stateArgs: pinnedState } = {}) {
   const root = await realpath(path)
-  const state = await realpath(stateDirectory)
+  const state = pinnedState?.[0] ?? await realpath(stateDirectory)
   const home = await realpath(homedir())
   if (root === '/' || root === home || home.startsWith(root + '/') ||
       root === state || root.startsWith(state + '/') || state.startsWith(root + '/') ||
@@ -54,9 +73,9 @@ export async function openWorkspace(path, stateDirectory) {
   }
   const identity = await stat(root, { bigint: true })
   if (!identity.isDirectory()) throw new Error('Workspace must be a directory')
-  const stagingIdentity = await stat(state, { bigint: true })
   const rootArgs = [root, String(identity.dev), String(identity.ino)]
-  const args = [...rootArgs, state, String(stagingIdentity.dev), String(stagingIdentity.ino)]
+  const stateArgs = pinnedState ?? await assertPrivateState(state, await stat(state, { bigint: true }))
+  const args = [...rootArgs, ...stateArgs]
   const run = (action, name, content, signal, commitExpiresAt) => {
     const parts = name.split('/')
     const rootRequest = (action === 'list' && name === '') || (action === 'info' && name === '.')
@@ -83,6 +102,7 @@ export async function openWorkspace(path, stateDirectory) {
       let size = 0
       let ready = ''
       let stagedInode
+      let recorded = false
       let commitRequested = false
       let childError
       child.stdout.on('data', chunk => {
@@ -94,6 +114,15 @@ export async function openWorkspace(path, stateDirectory) {
           const identity = /^R([1-9][0-9]{0,19})\n$/.exec(ready)
           if (!identity) return child.kill()
           stagedInode = identity[1]
+          if (stagingJournal) {
+            try {
+              stagingJournal.add(stagingName, stagedInode)
+              recorded = true
+            } catch (error) {
+              childError = error
+              return cancelCreate()
+            }
+          }
           if (!signal?.aborted && Date.now() < commitExpiresAt) {
             commitRequested = true
             child.stdin.end('C')
@@ -106,14 +135,15 @@ export async function openWorkspace(path, stateDirectory) {
       child.on('error', error => { childError ??= error })
       child.on('close', async (code, killedBy) => {
         if (creating) signal?.removeEventListener('abort', cancelCreate)
-        if (stagedInode && killedBy) {
-          const cleanup = spawn(helper, ['discard', ...args, stagingName, stagedInode], {
-            stdio: 'ignore', env: {}, timeout: 1000,
-          })
-          await new Promise(resolve => {
-            cleanup.on('error', () => {})
-            cleanup.once('close', resolve)
-          })
+        if (stagedInode && (recorded || killedBy)) {
+          const cleared = code === 0 || await discardStage(stateArgs, stagingName, stagedInode)
+          if (recorded && cleared) {
+            try {
+              stagingJournal.remove(stagingName, stagedInode)
+            } catch {
+              // A stale record can be reconciled on restart.
+            }
+          }
         }
         const truncated = action === 'list' && code === 3
         if (commitRequested && (code === null || childError)) reject(new WorkspaceOutcomeUnknown())

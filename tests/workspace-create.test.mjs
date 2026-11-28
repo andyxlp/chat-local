@@ -38,7 +38,7 @@ async function withStagedCreate(t, verify) {
     await verify({
       root, state, closed, stageName,
       kill: () => child.kill('SIGKILL'),
-      discard: () => execFileSync(helper, ['discard', ...dirs, stageName, identity[1]], { timeout: 1000 }),
+      discard: () => execFileSync(helper, ['discard', ...dirs.slice(3), stageName, identity[1]], { timeout: 1000 }),
       finish(confirmation) {
         child.stdin.end(confirmation)
         return closed
@@ -62,6 +62,8 @@ test('native create discards its staged file if the daemon closes before authori
 
 test('the native recovery action removes only the assigned file left by a killed helper', async t => {
   await withStagedCreate(t, async ({ root, state, stageName, closed, kill, discard }) => {
+    assert.throws(discard)
+    assert.equal(await readFile(join(state, stageName), 'utf8'), 'synthetic staged bytes')
     assert.equal(kill(), true)
     assert.deepEqual(await closed, [null, 'SIGKILL'])
     assert.equal(await readFile(join(state, stageName), 'utf8'), 'synthetic staged bytes')

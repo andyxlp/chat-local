@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { isAbsolute, join } from 'node:path'
 import { createIssuer } from './auth/issuer.mjs'
 import { openOAuthStore } from './auth/store.mjs'
-import { assertPrivateState, openWorkspace } from './files/workspace.mjs'
+import { assertPrivateState, openWorkspace, recoverStagedWrites } from './files/workspace.mjs'
 import { acquireControlLease } from './state/control-lease.mjs'
 import { workspaceDenial } from './policy/workspace.mjs'
 
@@ -55,14 +55,15 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   if (!directory.isDirectory() || directory.uid !== BigInt(process.getuid()) || (directory.mode & 0o777n) !== 0o700n) {
     throw new Error('State directory must be owned by the current user with mode 0700')
   }
-  await assertPrivateState(stateDirectory, directory)
+  const stateArgs = await assertPrivateState(stateDirectory, directory)
   const controlAuthorization = 'Bearer ' + randomBytes(32).toString('hex')
   const controlCredential = Buffer.from(controlAuthorization)
-  let workspace = workspacePath ? await openWorkspace(workspacePath, stateDirectory) : undefined
-  const state = { remoteEnabled: false, mode: 'review', workspaceId: workspace?.id ?? null }
+  let workspace
+  const state = { remoteEnabled: false, mode: 'review', workspaceId: null }
+  const selectWorkspace = path => openWorkspace(path, stateDirectory, { stagingJournal: store.stagingJournal, stateArgs })
   async function resolveWorkspace(selection) {
     if (!selection) return undefined
-    const candidate = await openWorkspace(selection.path, stateDirectory).catch(() => undefined)
+    const candidate = await selectWorkspace(selection.path).catch(() => undefined)
     return candidate?.id === selection.id ? candidate : undefined
   }
   let pause = new AbortController()
@@ -220,7 +221,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
             if (input.path !== null && (typeof input.path !== 'string' || !isAbsolute(input.path))) {
               return json(response, 400, { error: 'INVALID_WORKSPACE' })
             }
-            const selected = input.path === null ? undefined : await openWorkspace(input.path, stateDirectory)
+            const selected = input.path === null ? undefined : await selectWorkspace(input.path)
             store.rememberWorkspace(selected)
             setMode('off')
             workspace = selected
@@ -362,13 +363,12 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   if (Buffer.byteLength(socketPath) >= 104) throw new Error('Control socket path exceeds macOS limit')
   const releaseControl = await acquireControlLease(stateDirectory, socketPath)
   try {
+    store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'), cancelGrant)
+    await recoverStagedWrites(stateArgs, store.stagingJournal)
+    workspace = workspacePath ? await selectWorkspace(workspacePath) : await resolveWorkspace(store.workspaceSelection())
+    state.workspaceId = workspace?.id ?? null
     await listen(control, { path: socketPath })
     await chmod(socketPath, 0o600)
-    store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'), cancelGrant)
-    if (!workspacePath) {
-      workspace = await resolveWorkspace(store.workspaceSelection())
-      state.workspaceId = workspace?.id ?? null
-    }
     await listen(mcp, { port, host: '127.0.0.1' })
     resource = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`)
     if (client) issuer = createIssuer(resource, client, store.Adapter)

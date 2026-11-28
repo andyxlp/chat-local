@@ -3,6 +3,7 @@ import childProcess, { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chmod, link, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -151,6 +152,14 @@ test('an admitted create holds capacity through disconnect and daemon shutdown',
       }),
     }).catch(error => error)
     await staged.promise
+    const journal = new DatabaseSync(join(state, 'oauth.sqlite'), { readOnly: true })
+    try {
+      const entry = journal.prepare('SELECT name, inode FROM staged_writes').get()
+      assert.match(entry.name, /^\.chatlocal-[a-f0-9]{24}$/)
+      assert.equal(entry.inode, String((await stat(join(state, entry.name), { bigint: true })).ino))
+    } finally {
+      journal.close()
+    }
     for (let slot = 0; slot < 3; slot++) uploads.push(await startIncompleteUpload(service.mcpUrl, { authorization }))
     await delay(50)
     assert.equal((await fetch(service.mcpUrl, { headers: { authorization } })).status, 429)

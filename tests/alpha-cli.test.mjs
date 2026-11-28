@@ -132,6 +132,42 @@ test('alpha refuses a state directory with extended permissions before creating 
   await service.close()
 })
 
+test('alpha reclaims only recorded staging files when it restarts', async t => {
+  const state = await mkdtemp('/tmp/chatlocal-stage-recovery-')
+  t.after(() => rm(state, { recursive: true, force: true }))
+  const initial = await startLocalAlpha(state)
+  await initial.close()
+  const tracked = '.chatlocal-' + 'a'.repeat(24)
+  const untracked = '.chatlocal-' + 'b'.repeat(24)
+  const replacement = '.chatlocal-' + 'c'.repeat(24)
+  for (const name of [tracked, untracked, replacement]) {
+    await writeFile(join(state, name), name, { mode: 0o600 })
+  }
+  const identity = await lstat(join(state, tracked), { bigint: true })
+  const db = new DatabaseSync(join(state, 'oauth.sqlite'))
+  try {
+    const record = db.prepare('INSERT INTO staged_writes (name, inode) VALUES (?, ?)')
+    record.run(tracked, String(identity.ino))
+    record.run(replacement, String(identity.ino))
+  } finally {
+    db.close()
+  }
+  const recovered = await startLocalAlpha(state)
+  try {
+    await assert.rejects(lstat(join(state, tracked)), { code: 'ENOENT' })
+    assert.equal(await readFile(join(state, untracked), 'utf8'), untracked)
+    assert.equal(await readFile(join(state, replacement), 'utf8'), replacement)
+  } finally {
+    await recovered.close()
+  }
+  const journal = new DatabaseSync(join(state, 'oauth.sqlite'), { readOnly: true })
+  try {
+    assert.equal(journal.prepare('SELECT count(*) AS total FROM staged_writes').get().total, 0)
+  } finally {
+    journal.close()
+  }
+})
+
 test('alpha refuses to start with corrupt OAuth state and preserves it for recovery', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-state-recovery-')
   t.after(() => rm(directory, { recursive: true, force: true }))
