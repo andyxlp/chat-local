@@ -26,7 +26,7 @@ ${description}
 <form method="post"><button>Continue</button></form></html>`)
 }
 
-export function createIssuer(resource, registration, adapter) {
+export function createIssuer(resource, registration, adapter, workspaceAvailable) {
   const clients = Array.isArray(registration) ? registration : [registration]
   if (!clients.length || clients.length > 8) throw new Error('Register between one and eight OAuth clients')
   const clientRedirects = new Map()
@@ -117,6 +117,8 @@ export function createIssuer(resource, registration, adapter) {
     const canComplete = () => entry.status === 'awaiting-browser' && entry.expiry > Date.now() && !response.destroyed
     try {
       if (!canComplete()) return
+      const available = await workspaceAvailable(entry.binding.workspaceId)
+      if (!available || !canComplete()) return
       grant.exp = Math.floor(Date.now() / 1000) + tokenLifetime
       await grant.save()
       if (!canComplete()) return

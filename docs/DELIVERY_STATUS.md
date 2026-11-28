@@ -476,6 +476,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S03/S04/S05/S06/T03/T05/T06 · `feature/chatlocal-v1`, baseline `93598b3`. The synthetic loopback fixture holds the provider after it saves a real authorization code but before it can reply. It pauses access, then verifies HTTP 410 without a browser redirect, `invalid_grant` when the fixture tries to exchange the saved code, and an unchanged owner grant list.
 - The focused test, `npm test` (50/50), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This covers the in-flight provider callback on the local listener. Hosted OAuth remains unverified.
 
+### Recheck the workspace before OAuth code delivery
+
+- 2026-11-28 · partial S04/S06/S08/S13/S20/T03/T06/T08/T10 · `feature/chatlocal-v1`, baseline `fdd6a85`. After the provider generates a code and before releasing the browser response, ChatLocal reopens the approved workspace and checks the selected directory identity again. If it is unavailable, the unfinished grant and code are canceled. Existing grants retain their separate policy and file guards.
+- The loopback fixture moves the workspace after owner approval and browser handoff. The callback previously returned an authorization redirect. It now returns 410 with no redirect or new active grant. `npm test` (50/50) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The native helper still checks containment on each file operation.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

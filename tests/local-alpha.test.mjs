@@ -1231,6 +1231,22 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(canceledHandoff.headers.get('location'), null)
   assert.deepEqual(await existingGrants(), grantsBefore)
   assert.equal((await post('/mode', { mode: 'review' })).status, 204)
+  const movedAfterApproval = await browser('/auth?' + params)
+  const movedAfterApprovalPath = movedAfterApproval.headers.get('location')
+  const movedAfterApprovalPairing = await (await browser(movedAfterApprovalPath)).json()
+  assert.equal((await post('/approve', { id: movedAfterApprovalPairing.id, code: movedAfterApprovalPairing.code })).status, 204)
+  const approvedBeforeMove = await browser(movedAfterApprovalPath, continuation)
+  assert.equal(approvedBeforeMove.status, 303)
+  const detachedWorkspace = join(directory, 'detached-after-approval')
+  await rename(workspace, detachedWorkspace)
+  try {
+    const canceledAfterMove = await browser(approvedBeforeMove.headers.get('location'))
+    assert.equal(canceledAfterMove.status, 410)
+    assert.equal(canceledAfterMove.headers.get('location'), null)
+    assert.deepEqual(await existingGrants(), grantsBefore)
+  } finally {
+    await rename(detachedWorkspace, workspace)
+  }
   const abandonedStart = await browser('/auth?' + params)
   const abandonedPath = abandonedStart.headers.get('location')
   const abandonedPairing = await (await browser(abandonedPath)).json()

@@ -66,6 +66,12 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     const candidate = await selectWorkspace(selection.path).catch(() => undefined)
     return candidate?.id === selection.id ? candidate : undefined
   }
+  async function workspaceAvailable(id) {
+    const selected = workspace
+    if (!state.remoteEnabled || !selected || selected.id !== id) return false
+    const available = await resolveWorkspace({ path: selected.canonicalPath, id })
+    return Boolean(available && workspace === selected && state.remoteEnabled)
+  }
   let pause = new AbortController()
   let modeRevision = 0
   let workspaceRevision = 0
@@ -402,7 +408,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     await chmod(socketPath, 0o600)
     await listen(mcp, { port, host: '127.0.0.1' })
     resource = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`)
-    if (client) issuer = createIssuer(resource, client, store.Adapter)
+    if (client) issuer = createIssuer(resource, client, store.Adapter, workspaceAvailable)
   } catch (error) {
     try {
       stopping = true
