@@ -276,7 +276,9 @@ test('fresh local service keeps remote disabled and control private', async t =>
   }
   const malformed = await control(socket, '/mode', { method: 'POST', headers, body: '{' })
   assert.equal(malformed.status, 400)
-  assert.deepEqual(JSON.parse(status.body), { remoteEnabled: false, mode: 'review', workspaceId: null })
+  assert.deepEqual(JSON.parse(status.body), {
+    remoteEnabled: false, mode: 'review', workspaceId: null, filePublicationEnabled: false,
+  })
   assert.equal((await control(socket, '/status', { headers: { ...headers, origin: 'https://example.invalid' } })).status, 403)
   assert.equal((await control(socket, '/status', { headers: { ...headers, host: 'example.invalid' } })).status, 403)
   assert.equal((await control(socket, '/status', { headers: { ...headers, 'sec-fetch-site': 'same-origin' } })).status, 403)
@@ -309,6 +311,11 @@ test('the standard local alpha permits edit previews and refuses file publicatio
     method: 'POST', headers: { authorization: service.controlAuthorization }, body: JSON.stringify(payload),
   })
   assert.equal((await post('/mode', { mode: 'edit' })).status, 204)
+  const diagnostics = await control(join(state, 'control.sock'), '/diagnostics', {
+    headers: { authorization: service.controlAuthorization },
+  })
+  assert.equal(diagnostics.status, 200)
+  assert.equal(JSON.parse(diagnostics.body).service.filePublicationEnabled, false)
   const authorization = await pairSyntheticClient({
     mcpUrl: service.mcpUrl, clientId,
     decide: async pairing => (await post('/approve', pairing)).status === 204,
@@ -365,12 +372,22 @@ test('synthetic publication stays bound to the original fixture after a workspac
       await client.close()
     }
   }
+  const ownerStatus = async () => {
+    const response = await control(join(state, 'control.sock'), '/status', {
+      headers: { authorization: service.controlAuthorization },
+    })
+    assert.equal(response.status, 200)
+    return JSON.parse(response.body)
+  }
+  assert.equal((await ownerStatus()).filePublicationEnabled, false)
   const write = { path: 'example.txt', content: 'fixture output' }
   await callWithFreshEditGrant(async call => {
+    assert.equal((await ownerStatus()).filePublicationEnabled, true)
     assert.equal((await call('write_file', write)).isError, undefined)
   })
   assert.equal((await post('/workspace', { path: alternate })).status, 204)
   await callWithFreshEditGrant(async call => {
+    assert.equal((await ownerStatus()).filePublicationEnabled, false)
     assert.equal((await call('read_file', { path: 'sample.txt' })).content[0].text, 'alternate synthetic fixture')
     assert.equal((await call('write_file', write)).structuredContent.code, 'PUBLICATION_UNAVAILABLE')
     assert.equal((await call('write_files', { files: [write] })).structuredContent.code, 'PUBLICATION_UNAVAILABLE')
@@ -1260,7 +1277,9 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(preview.status, 200)
   assert.deepEqual(preview.headers['cache-control'], 'no-store')
   const report = JSON.parse(preview.body)
-  assert.deepEqual(report.service, { listener: 'loopback', mode: 'review', workspaceSelected: true })
+  assert.deepEqual(report.service, {
+    listener: 'loopback', mode: 'review', workspaceSelected: true, filePublicationEnabled: false,
+  })
   assert.deepEqual(report.oauth, { configured: true, activeGrants: 1 })
   assert.equal(report.activity.available, true)
   assert.ok(report.activity.events > 0)

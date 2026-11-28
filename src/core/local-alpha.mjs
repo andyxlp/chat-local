@@ -69,6 +69,8 @@ async function startAlpha(stateDirectory, { client, workspace: workspacePath, po
   let workspace
   let publicationWorkspaceId
   const state = { remoteEnabled: false, mode: 'review', workspaceId: null }
+  const canPublishIn = candidate => Boolean(candidate && candidate.id === publicationWorkspaceId)
+  const filePublicationEnabled = () => state.remoteEnabled && state.mode === 'edit' && canPublishIn(workspace)
   const selectWorkspace = path => openWorkspace(path, stateDirectory, { stagingJournal: store.stagingJournal, stateArgs })
   async function resolveWorkspace(selection) {
     if (!selection) return undefined
@@ -181,7 +183,9 @@ async function startAlpha(stateDirectory, { client, workspace: workspacePath, po
     if (presented.length !== controlCredential.length || !timingSafeEqual(presented, controlCredential)) {
       return json(response, 401, { error: 'AUTH_REQUIRED' })
     }
-    if (request.url === '/status' && request.method === 'GET') return json(response, 200, state)
+    if (request.url === '/status' && request.method === 'GET') {
+      return json(response, 200, { ...state, filePublicationEnabled: filePublicationEnabled() })
+    }
     if (request.url === '/workspace' && request.method === 'GET') {
       try {
         const revision = workspaceRevision
@@ -212,6 +216,7 @@ async function startAlpha(stateDirectory, { client, workspace: workspacePath, po
             listener: 'loopback',
             mode: state.remoteEnabled ? state.mode : 'off',
             workspaceSelected: state.workspaceId !== null,
+            filePublicationEnabled: filePublicationEnabled(),
           },
           runtime: { node: process.version, platform: process.platform, arch: process.arch },
           oauth: { configured: Boolean(issuer), activeGrants: store.listGrants().length },
@@ -401,7 +406,7 @@ async function startAlpha(stateDirectory, { client, workspace: workspacePath, po
       const { workspaceHandler } = await import('./files/mcp.mjs')
       const { signal, trackOperation } = admitted
       if (signal.aborted) return
-      const publicationEnabled = selected.id === publicationWorkspaceId
+      const publicationEnabled = canPublishIn(selected)
       return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation, publicationEnabled)(request, response)
     } catch {
       if (response.headersSent || response.destroyed) return response.destroy()
