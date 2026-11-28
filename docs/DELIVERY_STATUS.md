@@ -361,6 +361,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial R06/R08/T06/T22/T26 · `feature/chatlocal-v1`, baseline `0e17dd9`. Graceful shutdown first pauses access and closes the listeners, then waits for admitted workspace tool callbacks to finish before closing SQLite and releasing the daemon lease.
 - A synthetic OAuth client started a create over loopback. The regression held the native helper's completion notification and previously observed daemon shutdown resolve early, even when the HTTP request handler was tracked. It now verifies that shutdown waits, a second daemon cannot acquire the lease while the first drains, and the canceled create leaves neither a destination nor staged bytes. The focused test, `npm test` (36/36), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Abrupt loss of both processes and native app shutdown remain unverified.
 
+### Retain request capacity until file operations settle
+
+- 2026-11-28 · partial S16/R08/T06 · `feature/chatlocal-v1`, baseline `14f7b70`. MCP admission counts a request until its response has closed and its workspace operations have settled. Disconnect still cancels immediately. A client cannot reclaim its slot while its native file operation is still cleaning up.
+- The loopback fixture fills one approved client's four slots with one native create and three incomplete uploads. It disconnects the create while holding the native completion notification. The next request previously reached MCP and received 405. It now receives 429. The fixture still verifies that shutdown waits for the operation and retains the lease during cleanup. The focused test, `npm test` (36/36), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Sustained load and real connector behavior remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

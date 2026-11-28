@@ -90,7 +90,7 @@ test('the daemon bounds total active MCP requests across approved clients', { ti
   assert.equal((await fetch(service.mcpUrl, { headers: bearers[4] })).status, 405)
 })
 
-test('daemon shutdown waits for an admitted create to settle', { timeout: 5000 }, async t => {
+test('an admitted create holds capacity through disconnect and daemon shutdown', { timeout: 5000 }, async t => {
   const directory = await mkdtemp('/tmp/chatlocal-drain-')
   const workspace = join(directory, 'workspace')
   const state = join(directory, 'state')
@@ -112,9 +112,6 @@ test('daemon shutdown waits for an admitted create to settle', { timeout: 5000 }
     mcpUrl: service.mcpUrl, clientId,
     decide: async pairing => (await post('/approve', pairing)).status === 204,
   })
-  const { client } = await connectHarness({ url: service.mcpUrl, authorization })
-  t.after(() => client.close())
-
   const staged = Promise.withResolvers()
   const nativeClosed = Promise.withResolvers()
   const originalSpawn = spawn
@@ -139,12 +136,29 @@ test('daemon shutdown waits for an admitted create to settle', { timeout: 5000 }
     return child
   })
   syncBuiltinESMExports()
+  const uploads = []
+  const writingClient = new AbortController()
   try {
-    const writing = client.callTool({ name: 'write_file', arguments: { path: 'pending.txt', content: 'synthetic' } })
-      .catch(error => error)
+    const writing = fetch(service.mcpUrl, {
+      method: 'POST', signal: writingClient.signal,
+      headers: {
+        authorization, accept: 'application/json, text/event-stream', 'content-type': 'application/json',
+        'mcp-protocol-version': '2025-11-25',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'write_file', arguments: { path: 'pending.txt', content: 'synthetic' } },
+      }),
+    }).catch(error => error)
     await staged.promise
-    const shutdown = service.close()
+    for (let slot = 0; slot < 3; slot++) uploads.push(await startIncompleteUpload(service.mcpUrl, { authorization }))
+    await delay(50)
+    assert.equal((await fetch(service.mcpUrl, { headers: { authorization } })).status, 429)
+
+    writingClient.abort()
     await nativeClosed.promise
+    assert.equal((await fetch(service.mcpUrl, { headers: { authorization } })).status, 429)
+    const shutdown = service.close()
     assert.equal(await Promise.race([shutdown.then(() => 'closed'), delay(25, 'draining')]), 'draining')
     await assert.rejects(startLocalAlpha(state), { code: 'EADDRINUSE' })
     releaseClose()
@@ -154,6 +168,8 @@ test('daemon shutdown waits for an admitted create to settle', { timeout: 5000 }
     await assert.rejects(readFile(join(workspace, 'pending.txt')), { code: 'ENOENT' })
     assert.equal((await readdir(state)).some(name => name.startsWith('.chatlocal-')), false)
   } finally {
+    writingClient.abort()
+    for (const { queued } of uploads) queued.destroy()
     releaseClose?.()
     intercept.mock.restore()
     syncBuiltinESMExports()

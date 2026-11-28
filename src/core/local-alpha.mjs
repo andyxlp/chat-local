@@ -70,15 +70,6 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   const activeByClient = new Map()
   const pendingWorkspaceOperations = new Set()
   let activeRequests = 0
-  async function trackWorkspaceOperation(operation) {
-    const pending = operation()
-    pendingWorkspaceOperations.add(pending)
-    try {
-      return await pending
-    } finally {
-      pendingWorkspaceOperations.delete(pending)
-    }
-  }
   function cancelGrant(id) {
     for (const controller of activeByGrant.get(id) ?? []) controller.abort()
   }
@@ -96,18 +87,41 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     const expires = setTimeout(() => controller.abort(), Math.max(0, expiresAt - Date.now()))
     expires.unref()
     signal.addEventListener('abort', disconnect, { once: true })
+    let responseClosed = false
+    let operations = 0
+    function releaseIfSettled() {
+      // A disconnected request still owns its slot while its file operations settle.
+      if (!responseClosed || operations) return
+      const remaining = activeByClient.get(clientId) - 1
+      if (remaining) activeByClient.set(clientId, remaining)
+      else activeByClient.delete(clientId)
+      activeRequests--
+    }
     response.once('close', () => {
       clearTimeout(expires)
       signal.removeEventListener('abort', disconnect)
       active.delete(controller)
       if (!active.size) activeByGrant.delete(id)
-      const remaining = activeByClient.get(clientId) - 1
-      if (remaining) activeByClient.set(clientId, remaining)
-      else activeByClient.delete(clientId)
-      activeRequests--
       controller.abort()
+      responseClosed = true
+      releaseIfSettled()
     })
-    return signal
+    return {
+      signal,
+      async trackOperation(operation) {
+        signal.throwIfAborted()
+        operations++
+        const pending = operation()
+        pendingWorkspaceOperations.add(pending)
+        try {
+          return await pending
+        } finally {
+          pendingWorkspaceOperations.delete(pending)
+          operations--
+          releaseIfSettled()
+        }
+      },
+    }
   }
   function setMode(mode) {
     modeRevision++
@@ -324,15 +338,16 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
       })
       if (denial) return json(response, 403, { error: denial })
       const selected = workspace
-      const signal = trackGrant(grant, response)
-      if (!signal) {
+      const admitted = trackGrant(grant, response)
+      if (!admitted) {
         response.setHeader('Connection', 'close')
         response.setHeader('Retry-After', '1')
         return json(response, 429, { error: 'MCP_BUSY' })
       }
       const { workspaceHandler } = await import('./files/mcp.mjs')
+      const { signal, trackOperation } = admitted
       if (signal.aborted) return
-      return await workspaceHandler(selected, grant, state, signal, store.activity, trackWorkspaceOperation)(request, response)
+      return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation)(request, response)
     } catch {
       if (response.headersSent || response.destroyed) return response.destroy()
       return json(response, 500, { error: failure })
