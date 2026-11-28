@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 const limit = 256 * 1024
+const unconfirmedPublication = 5
 const helper = fileURLToPath(new URL('../../../build/workspace-file', import.meta.url))
 const runHelper = promisify(execFile)
 const unsupportedNameCharacter = /[^\p{L}\p{M}\p{N}_. ()-]/u
@@ -154,8 +155,9 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
           }
         }
         const truncated = action === 'list' && code === 3
-        if (commitRequested && (code === null || childError)) reject(new WorkspaceOutcomeUnknown())
-        else if (childError) reject(childError)
+        if (commitRequested && (code === null || code === unconfirmedPublication || childError)) {
+          reject(new WorkspaceOutcomeUnknown())
+        } else if (childError) reject(childError)
         else if (code === 2 && creating) reject(new WorkspaceConflict('File already exists'))
         else if (code === 3 && !truncated) reject(new WorkspaceLimit('Workspace operation limit reached'))
         else if ((code !== 0 && !truncated) || size > limit) reject(new Error('File unavailable'))

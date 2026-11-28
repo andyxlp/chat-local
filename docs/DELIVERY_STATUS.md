@@ -421,6 +421,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S10/R07/R08/T17/T22/T26 · `feature/chatlocal-v1`, baseline `14990c7`. The loopback fixture lets the native helper publish a file, then withholds its exit notification from the daemon. It verifies the destination exists and the private journal record is still present before terminating the daemon. The client receives no success response.
 - Restart on the same loopback URL preserved the published bytes and reconciled the journal. After the owner resumed Edit, a retry with different bytes returned `VERSION_CONFLICT` and the original bytes remained intact. Both crash fixtures, `npm test` (44/44), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This covers process loss after publication and before acknowledgment. Filesystem durability after physical power loss remains unverified.
 
+### Flush publication before acknowledging a create
+
+- 2026-11-28 · partial S10/R08/T17/T22 · `feature/chatlocal-v1`, baseline `669fff2`. After exclusive publication the macOS helper syncs the workspace and staging directories, then requests `F_FULLFSYNC` on the created file. An unconfirmed flush returns `OUTCOME_UNKNOWN` and keeps the published bytes. [Apple fsync documentation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/fsync.2)
+- The regression lets the real helper publish a fixture and injects the flush-failure exit status. The previous dispatcher returned a generic error. It now reports an unknown outcome and leaves the expected bytes. `npm test` (45/45) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). A disposable local sample of 30 direct 256 KiB creates measured about 6.6 ms p50 and 9.0 ms p95. The sample excludes HTTP and OAuth journal overhead. Physical power loss and other filesystems remain unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

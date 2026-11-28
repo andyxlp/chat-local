@@ -257,3 +257,33 @@ test('a canceled native read settles only after the helper closes', { timeout: 5
     syncBuiltinESMExports()
   }
 })
+
+test('a published create with an unconfirmed flush has an unknown outcome', async t => {
+  const temp = await mkdtemp('/tmp/chatlocal-publish-flush-')
+  t.after(() => rm(temp, { force: true, recursive: true }))
+  const root = join(temp, 'workspace')
+  const state = join(temp, 'state')
+  await mkdir(root)
+  await mkdir(state, { mode: 0o700 })
+  const workspace = await openWorkspace(root, state)
+  const originalSpawn = spawn
+  const intercept = t.mock.method(childProcess, 'spawn', (command, args, options) => {
+    const child = originalSpawn(command, args, options)
+    if (args[0] === 'create') {
+      const emit = child.emit.bind(child)
+      child.emit = (event, ...values) => event === 'close' && values[0] === 0
+        ? emit(event, 5, null) : emit(event, ...values)
+    }
+    return child
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(workspace.create('created.txt', 'published fixture', undefined, Date.now() + 5000),
+      WorkspaceOutcomeUnknown)
+    assert.equal(await readFile(join(root, 'created.txt'), 'utf8'), 'published fixture')
+    assert.deepEqual(await readdir(state), [])
+  } finally {
+    intercept.mock.restore()
+    syncBuiltinESMExports()
+  }
+})

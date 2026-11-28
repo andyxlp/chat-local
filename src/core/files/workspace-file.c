@@ -329,10 +329,14 @@ int main(int argc, char **argv) {
         same_private_state(stage, staging, &staging_identity) && same_root(rootfd, root, &approved);
     int result = 1;
     if (success) {
-        if (!renameatx_np(stage, temp, dir, name, RENAME_EXCL | RENAME_NOFOLLOW_ANY)) result = 0;
-        else if (errno == EEXIST) result = 2;
+        if (!renameatx_np(stage, temp, dir, name, RENAME_EXCL | RENAME_NOFOLLOW_ANY)) {
+            int confirmed = !fsync(dir) && !fsync(stage) && !fcntl(fd, F_FULLFSYNC);
+            close(fd);
+            return confirmed ? 0 : 5; // Published, but durability was not confirmed.
+        }
+        if (errno == EEXIST) result = 2;
     }
-    if (result && same_named_stage(stage, temp, fd)) unlinkat(stage, temp, 0);
+    if (same_named_stage(stage, temp, fd)) unlinkat(stage, temp, 0);
     close(fd);
     return result;
 }
