@@ -127,13 +127,14 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   }
   function setMode(mode) {
     modeRevision++
-    if (mode === 'off' || (state.mode === 'edit' && mode === 'review')) {
-      pause.abort()
-      pause = new AbortController()
-      issuer?.clearPending()
-    }
+    const cancelsAccess = mode === 'off' || (state.mode === 'edit' && mode === 'review')
     state.remoteEnabled = mode !== 'off'
     state.mode = mode === 'off' ? 'review' : mode
+    if (cancelsAccess) {
+      pause.abort()
+      pause = new AbortController()
+      return issuer?.clearPending()
+    }
   }
   const limits = {
     maxHeaderSize: 8192, requestTimeout: 10_000, headersTimeout: 5000, keepAliveTimeout: 1000,
@@ -235,9 +236,9 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
             const selected = input.path === null ? undefined : await selectWorkspace(input.path)
             if (stopping || response.destroyed) return
             store.rememberWorkspace(selected)
-            setMode('off')
             workspace = selected
             state.workspaceId = selected?.id ?? null
+            await setMode('off')
             store.activity.record('workspace_select', 'success')
             return response.writeHead(204).end()
           } catch {
@@ -256,12 +257,12 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
               return json(response, 409, { error: 'CONTROL_REJECTED' })
             }
             if (!available) {
-              setMode('off')
+              await setMode('off')
               store.activity.record('mode_' + input.mode, 'denied')
               return json(response, 409, { error: 'WORKSPACE_UNAVAILABLE' })
             }
           }
-          setMode(input.mode)
+          await setMode(input.mode)
           store.activity.record('mode_' + input.mode, 'success')
           return response.writeHead(204).end()
         }
@@ -405,9 +406,8 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     close() {
       closing ??= (async () => {
         stopping = true
-        setMode('off')
         try {
-          const results = await Promise.allSettled([close(control), close(mcp)])
+          const results = await Promise.allSettled([setMode('off'), close(control), close(mcp)])
           // The transport can unwind before a canceled tool finishes native cleanup.
           await Promise.allSettled([...pendingHttpHandlers, ...pendingWorkspaceOperations])
           store.close()

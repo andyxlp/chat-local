@@ -451,6 +451,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S03/S04/S06/S13/T03/T06 · `feature/chatlocal-v1`, baseline `c0cb77b`. Pause and workspace changes now cancel an approval even if its consent is being saved. ChatLocal checks the approval after persistence and before sending the provider's continuation redirect. Cancellation removes the unhanded grant and saved interaction. Previously issued grants retain the normal Pause behavior.
 - The loopback fixture holds the response after the provider saves consent, then pauses access. The old behavior returned a 303. The fixed path returns 410 with no redirect, preserves the preexisting grant list, and leaves the saved continuation unable to issue a code. The focused test, `npm test` (50/50), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). This checks the local approval-to-browser handoff. Hosted-client behavior remains unverified.
 
+### Cancel a pending OAuth continuation after browser handoff
+
+- 2026-11-28 · partial S03/S04/S06/S13/T03/T06 · `feature/chatlocal-v1`, baseline `3613edc`. A browser continuation remains pending until the OAuth provider issues its code. Pause and workspace changes close pending continuations and revoke their unfinished grants. Existing grants whose codes were already issued retain the normal Pause behavior.
+- The authenticated loopback fixture receives the continuation URL, pauses, then follows it. Previously it received an authorization redirect with a code. It now receives HTTP 410 with no redirect, and the prior grant list is unchanged. The same suite verifies refresh of an existing grant while paused. The focused test, `npm test` (50/50), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The new regression covers pausing before the continuation request. Hosted OAuth remains unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

@@ -108,6 +108,22 @@ export function createIssuer(resource, registration, adapter) {
   provider.silent = true
   const tokenLifetime = 90 * 86400
   const pending = new Map()
+  provider.use(async (ctx, next) => {
+    const resumeId = /^\/auth\/([a-zA-Z0-9_-]+)$/.exec(ctx.path)?.[1]
+    const entry = pending.get(resumeId)
+    if (entry?.status !== 'canceled') await next()
+    if (entry?.status === 'canceled') {
+      ctx.remove('Location')
+      ctx.remove('Content-Length')
+      ctx.set('Cache-Control', 'no-store')
+      ctx.status = 410
+      ctx.body = { error: 'PAIRING_CLOSED' }
+    }
+  })
+  provider.on('authorization.success', (ctx, result) => {
+    const entry = pending.get(ctx.oidc.entities.Interaction?.uid)
+    if (entry?.status === 'awaiting-browser' && result.code) entry.status = 'consumed'
+  })
   const handle = provider.callback()
   const activePairing = id => {
     const entry = pending.get(id)
@@ -121,10 +137,14 @@ export function createIssuer(resource, registration, adapter) {
       return [...pending.values()].filter(entry => entry.status === 'pending' && entry.expiry > now)
         .map(entry => ({ ...entry.context, expiresAt: entry.expiry }))
     },
-    clearPending() {
+    async clearPending() {
+      const revoke = []
       for (const entry of pending.values()) {
-        if (['pending', 'approved', 'finishing'].includes(entry.status)) entry.status = 'canceled'
+        if (!['pending', 'approved', 'finishing', 'awaiting-browser'].includes(entry.status)) continue
+        entry.status = 'canceled'
+        if (entry.grantId) revoke.push(workspaceGrants.revokeByGrantId(entry.grantId))
       }
+      await Promise.all(revoke)
     },
     async grantFor(authorization) {
       const match = /^Bearer ([a-zA-Z0-9_-]{20,256})$/.exec(authorization ?? '')
@@ -164,7 +184,7 @@ export function createIssuer(resource, registration, adapter) {
       }
       const entry = activePairing(id)
       const wantsHtml = request.headers.accept?.includes('text/html')
-      if (['finishing', 'consumed', 'canceled'].includes(entry?.status)) {
+      if (['finishing', 'awaiting-browser', 'consumed', 'canceled'].includes(entry?.status)) {
         return json(response, 410, { error: 'PAIRING_CLOSED' })
       }
       if (request.method === 'GET') {
@@ -226,7 +246,8 @@ export function createIssuer(resource, registration, adapter) {
       }
       if (response.destroyed) return
       if (!returnTo) return json(response, 410, { error: 'PAIRING_CLOSED' })
-      entry.status = 'consumed'
+      entry.status = 'awaiting-browser'
+      entry.grantId = grantId
       return response.writeHead(303, { Location: returnTo, 'Content-Length': '0' }).end()
     },
   }
