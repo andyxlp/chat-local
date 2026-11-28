@@ -2,6 +2,25 @@
 
 Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness and a working loopback development alpha for OAuth-authorized file reads, listing, search, metadata, and edit previews, plus owner-only activity history. The enabled standard launcher passed the G1 preliminary gate. Creation is limited to synthetic fixtures pending commit-time containment. The native app, installer, and product acceptance gates remain pending except for owner-deferred items.
 
+## Engineering checkpoint · 2026-11-29
+
+- **Working tree and ancestry.** The `ChatLocal` checkout on `feature/chatlocal-v1` was clean at `b583fa7ce88d9779e51f5d68972dc35d1585745a`. Local and GitHub `main` were both `852f02ab26c7653bb72281938fa912ed7db7e14e`. `git merge-base --is-ancestor 852f02ab HEAD` exited 0 and `git merge-base HEAD main` returned the handoff commit. The checkpoint adds SDK evidence, session assertions, and this status. Runtime code and dependency pins match the audited tree.
+- **Working functionality.** The standard development launcher starts off. The owner uses a private Unix socket to choose a workspace, consent, scope or revoke access, and view activity. OAuth supports registered clients, exact redirects, S256 PKCE, and persisted refresh rotation and revocation. The loopback listener serves bounded workspace reads, directory listing, search, metadata and hash-checked edit previews. Timed Run mode supports individually approved foreground commands and opt-in background jobs with scoped monitoring and cancellation. Public HTTPS fetch is separately opt-in and was exercised with synthetic TLS. Git index and loose-object readers pass isolated format tests.
+- **Checks run.** Apple M1 arm64, macOS 26.5.2 (25F84), Node 26.13.1, npm 11.20.0, Apple Git 2.39.5. Baseline `npm test` passed 81/81. After adding the session assertions, the focused harness passed 4/4 and `npm test` passed 81/81 again, with zero failures or skips. `printf 'approve\\n' | npm run alpha:demo` exited 0 after OAuth, read, stale-edit rejection, preview, synthetic copy and revocation. `npm audit --ignore-scripts --cache .local/npm-cache --json` reported zero known vulnerabilities. See the [SDK checkpoint ADR](adr/0003-mcp-sdk-checkpoint.md) for compatibility, cancellation and footprint evidence.
+- **Open security work.** Standard workspace file creation and in-place replacement remain gated pending commit-time containment (F03–F05, A06/A10). Preview copy is enabled for the disposable demo. Approved shell commands run with the owner's OS permissions. Production DNS/TLS routing and public-edge controls remain unverified. The earlier preliminary G1 pass covers enabled standard loopback controls. Independent review of this checkpoint and explicit owner authorization are pending before any public tunnel.
+- **Remaining delivery work.** Git repository access, packed objects and MCP Git tools remain pending. The supported tunnel, AppKit controls, final pagination/binary workflows, updater parity and owner installer remain open. Hosted ChatGPT OAuth, same-URL recovery, production-edge checks, 8-hour and 24-hour soaks with the idle and sleep/wake sequence, final resource targets and signing are **NOT RUN**. They require later real-device, account, or owner-assisted validation. Release review and owner sign-off remain pending.
+
+### Run the current build
+
+On an Apple Silicon Mac with Apple Command Line Tools, select Node `26.13.1` from `.nvmrc` and run from the repository root.
+
+```sh
+npm ci --ignore-scripts
+npm run alpha:demo
+```
+
+Type `approve` for the synthetic demo. For the advanced loopback launcher, run `npm run build:native` after installing dependencies. Prepare a disposable workspace, a separate owner-private state directory (`0700`, no extended ACL), and an owner-private `client.json` (`0600`) with `client_id`, exact HTTPS `redirect_uris`, and `token_endpoint_auth_method` as described in the [README](../README.md#run-the-local-alpha). Run `npm run alpha -- STATE_DIR WORKSPACE STATE_DIR/client.json` with absolute paths. The listener defaults to `127.0.0.1:47382`. Enter `quit` or press Ctrl-C to shut down.
+
 ## Engineering decisions (initial, confirm in Phase 0)
 | Decision | Rationale / status |
 |---|---|

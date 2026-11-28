@@ -8,6 +8,7 @@ test('SDK client lists and reads only the synthetic fixture', async t => {
   const { client, transport } = await connectHarness(harness)
   t.after(() => client.close())
   assert.equal(transport.protocolVersion, '2026-07-28')
+  assert.equal(transport.sessionId, undefined)
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['read_fixture'])
   const result = await client.callTool({ name: 'read_fixture', arguments: {} })
   assert.equal(result.content[0].text, fixtureText)
@@ -29,6 +30,7 @@ test('2025-era Streamable HTTP initializes and calls the fixture tool', async t 
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     })
     assert.equal(response.status, 200)
+    assert.equal(response.headers.get('mcp-session-id'), null)
     const body = await response.text()
     return JSON.parse(response.headers.get('content-type').startsWith('text/event-stream')
       ? body.split('\n').find(line => line.startsWith('data: ')).slice(6)
@@ -46,6 +48,11 @@ test('harness rejects unauthenticated access and has no control interface', asyn
   const harness = await startHarness()
   t.after(() => harness.close())
   assert.equal((await fetch(harness.url)).status, 401)
+  const sessionOnly = await fetch(harness.url, {
+    method: 'DELETE', headers: { 'mcp-session-id': 'synthetic-session' },
+  })
+  assert.equal(sessionOnly.status, 401)
+  await sessionOnly.body.cancel()
   assert.equal((await fetch(harness.url, { headers: { origin: 'https://example.invalid' } })).status, 403)
   assert.equal((await fetch(new URL('/admin', harness.url))).status, 404)
 })
