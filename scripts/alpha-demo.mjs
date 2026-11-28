@@ -9,7 +9,8 @@ import { fixtureRedirect, pairSyntheticClient } from './synthetic-oauth.mjs'
 
 const clientId = 'chatlocal-demo'
 const fixture = 'ChatLocal synthetic workspace.\n'
-const written = 'Created through authenticated MCP.\n'
+const ownerNote = 'Updated locally during the demo.\n'
+const revised = 'Reviewed through authenticated MCP.\n'
 let stage = 'starting the disposable workspace'
 
 async function demo(directory) {
@@ -33,7 +34,7 @@ async function demo(directory) {
         const terminal = createInterface({ input: process.stdin, output: process.stdout })
         let decision
         try {
-          decision = await terminal.question('Type approve to allow fixture reads and one write, or press Enter to deny. ')
+          decision = await terminal.question('Type approve to read, preview an edit, and save one fixture copy. Press Enter to deny. ')
         } finally {
           terminal.close()
         }
@@ -62,12 +63,33 @@ async function demo(directory) {
       const read = await client.callTool({ name: 'read_file', arguments: { path: 'sample.txt' } })
       assert.equal(read.content[0].text, fixture)
       console.log('MCP read verified')
+
+      stage = 'verifying a stale edit and preview'
+      const current = fixture + ownerNote
+      const sourcePath = join(workspace, 'sample.txt')
+      await writeFile(sourcePath, current)
+      const edit = expected_sha256 => client.callTool({ name: 'edit_file', arguments: {
+        path: 'sample.txt', expected_sha256, old_text: fixture, new_text: revised, preview: true,
+      } })
+      const stale = await edit(read.structuredContent.sha256)
+      assert.equal(stale.structuredContent.code, 'VERSION_CONFLICT')
+      console.log('Stale edit rejected')
+      const fresh = await client.callTool({ name: 'read_file', arguments: { path: 'sample.txt' } })
+      assert.equal(fresh.content[0].text, current)
+      const preview = await edit(fresh.structuredContent.sha256)
+      assert.equal(preview.content[0].text, revised + ownerNote)
+      console.log('MCP edit preview verified')
+
+      stage = 'saving the preview as a new file'
+      const { encoding, bom } = preview.structuredContent
       const write = await client.callTool({
-        name: 'write_file', arguments: { path: 'output.txt', content: written },
+        name: 'write_file', arguments: { path: 'output.txt', content: preview.content[0].text, encoding, bom },
       })
       assert.equal(write.isError, undefined)
-      assert.equal(await readFile(join(workspace, 'output.txt'), 'utf8'), written)
-      console.log('MCP write verified')
+      assert.deepEqual(write.structuredContent, preview.structuredContent)
+      assert.equal(await readFile(join(workspace, 'output.txt'), 'utf8'), revised + ownerNote)
+      assert.equal(await readFile(sourcePath, 'utf8'), current)
+      console.log('MCP preview copy verified')
     } finally {
       await client.close()
     }

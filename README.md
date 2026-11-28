@@ -28,7 +28,7 @@ On a macOS host that permits `sandbox-exec`, run `sh scripts/check-loopback-netw
 
 ## Try the loopback demo
 
-With Apple Command Line Tools and the Node version in `.nvmrc`, run `npm ci --ignore-scripts`, then `npm run alpha:demo`. Type `approve` when prompted. The demo uses the actual local OAuth and MCP endpoints to read and write a disposable fixture, then revokes the grant and cleans up. Press Enter to test denial. It uses loopback and needs no account, public URL, or real files.
+With Apple Command Line Tools and the Node version in `.nvmrc`, run `npm ci --ignore-scripts`, then `npm run alpha:demo`. Type `approve` when prompted. The demo uses the local OAuth and MCP endpoints to read a disposable fixture, reject a stale edit after a simulated local change, and save a fresh preview as a new file. It checks both files, revokes the grant, and cleans up. Press Enter to test denial. It uses loopback and needs no account, public URL, or real files.
 
 ## Run the local alpha
 
