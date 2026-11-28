@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/acl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define LIMIT (256 * 1024)
@@ -245,6 +246,39 @@ static int same_directory(int root, const char *path, dev_t device, int director
     return match;
 }
 
+static int supervise_command(const char *command) {
+    struct pollfd control = { .fd = STDIN_FILENO, .events = POLLIN };
+    if (poll(&control, 1, 0) != 0 || signal(SIGCHLD, SIG_DFL) == SIG_ERR) return 125;
+    pid_t child = fork();
+    if (child < 0) return 125;
+    if (child == 0) {
+        char *const arguments[] = { "sh", "-c", (char *)command, "chatlocal", NULL };
+        char *const environment[] = { "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8", NULL };
+        int input = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (input < 0 || setpgid(0, 0) || dup2(input, STDIN_FILENO) < 0) _exit(125);
+        close(input);
+        execve("/bin/sh", arguments, environment);
+        _exit(125);
+    }
+    int tracked = !setpgid(child, child) || errno == EACCES;
+    while (tracked) {
+        siginfo_t event = {0};
+        if (waitid(P_PID, child, &event, WEXITED | WNOHANG | WNOWAIT)) {
+            if (errno == ECHILD) return 125;
+            if (errno != EINTR) break;
+        }
+        if (event.si_pid == child || poll(&control, 1, 25) != 0) break;
+    }
+    // Keep the leader unreaped until group cleanup so its PID cannot be reused.
+    if (tracked) (void)kill(-child, SIGKILL);
+    else (void)kill(child, SIGKILL);
+    int status;
+    pid_t settled;
+    do { settled = waitpid(child, &status, 0); } while (settled < 0 && errno == EINTR);
+    if (settled != child || !tracked) return 125;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
 int main(int argc, char **argv) {
     if (argc == 7 && !strcmp(argv[1], "discard")) {
         struct stat approved = directory_identity(argv[3], argv[4]);
@@ -266,7 +300,8 @@ int main(int argc, char **argv) {
     if (argc != (create ? 11 : 9)) return 1;
     int info = !strcmp(action, "info");
     int root_info = info && !strcmp(name, ".");
-    if (strlen(name) > 512 || (create && !safe_name(name))) return 1;
+    int execute = !strcmp(action, "execute");
+    if (strlen(name) > (execute ? 8192 : 512) || (create && !safe_name(name))) return 1;
     const char *staging = argv[5];
     struct stat staging_identity = directory_identity(argv[6], argv[7]);
     int stage = open_private_state(staging, &staging_identity);
@@ -274,6 +309,12 @@ int main(int argc, char **argv) {
     struct stat approved = directory_identity(argv[3], argv[4]);
     int rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
     if (rootfd < 0 || !same_root(rootfd, root, &approved)) return 1;
+    if (execute) {
+        if (getuid() == 0 || getuid() != geteuid() || getgid() != getegid() ||
+            fchdir(rootfd) || !same_root(rootfd, root, &approved) ||
+            !same_private_state(stage, staging, &staging_identity)) return 1;
+        return supervise_command(name);
+    }
     char parent_path[513] = "";
     if (!list && !root_info) {
         const char *slash = strrchr(name, '/');

@@ -203,5 +203,8 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
     async create(name, content, signal, commitExpiresAt) {
       await run('create', name, content, signal, commitExpiresAt)
     },
+    spawnCommand(command) {
+      return spawn(helper, ['execute', ...args, command], { detached: true, env: {}, stdio: ['pipe', 'pipe', 'pipe'] })
+    },
   }
 }
