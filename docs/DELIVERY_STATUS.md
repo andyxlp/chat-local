@@ -548,12 +548,23 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 
 ### G1 preliminary review evidence
 
-Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
+G1 stays open. Two independent review agents examined the standards and Phase 1 spec from `852f02a` to `c272277`. This was a source review. G1 sign-off and release review remain pending.
+
+| Finding | Status |
+|---|---|
+| S08/S10, canonical root can move between final validation and native publication. The current root-move fixture changes the root before that validation. | Open. The release path needs commit-time containment. F03/F05 in-place replacement is also still gated. |
+| S01/S14/S17, arbitrary local OAuth metadata could permit provider key retrieval. | Fixed in the local alpha. Registration permits static fields and supported secret or public client methods. Provider outbound HTTP is disabled. |
+| S03/S05/S20, legacy OAuth grants lacking exact registration bindings could still authorize. | Fixed in the local alpha. Startup revokes only the unverifiable families and preserves completely bound records. New approval is required for affected clients. |
+| S09/T09, browser profile credential and session stores moved into a workspace need basename protection. | Open. |
+| F23, documented RFC 7009 client revocation endpoint. | Open. Local grant revocation remains available. |
+| F07, search feedback when oversized files are skipped. | Open. |
+
+The two OAuth regressions first observed acceptance of remote key metadata and retention of a grant without a callback digest. The corrective tests verify startup rejection of unsupported registration, deletion of the grant and its access/refresh/code records, and preservation of a completely bound family. `npm test` passed 54/54, including public and confidential client authorization. `sh scripts/check-loopback-network.sh` passed with off-machine networking denied. `git diff --check` passed. Environment was Apple M1, macOS 26.5.2, and Node 26.13.1. The following entry points cover additional synthetic local behavior.
 
 | Controls | Evidence entry point | Remaining evidence |
 |---|---|---|
 | S02–S05, S07, S13 / T02–T05, T07 | [Loopback authorization and private control tests](../tests/local-alpha.test.mjs) verify unauthenticated denial, exact pairing approval, redirect/resource/PKCE binding, consent expiry, refresh and client isolation. [State tests](../tests/oauth-store.test.mjs) verify replay-family deletion across restart. [CLI lifecycle tests](../tests/alpha-cli.test.mjs) verify fail-closed startup for corrupt OAuth state. | Actual client and proxy behavior, operator recovery, broader expiry cases. |
-| S06, S20 / T06, T10 | [Authorization tests](../tests/local-alpha.test.mjs) verify expiry, refresh replay and a workspace change canceling incomplete uploads. They also verify pause and revocation during native search. [Native create tests](../tests/workspace-create.test.mjs) verify cancellation before commit. [Policy tests](../tests/workspace-policy.test.mjs) verify grant and mode ceilings. | Recovery after abrupt termination during a write and cancellation during any future long-lived stream or job. |
+| S06, S20 / T06, T10 | [Authorization tests](../tests/local-alpha.test.mjs) verify expiry, refresh replay and a workspace change canceling incomplete uploads. They also verify pause and revocation during native search. [Native create tests](../tests/workspace-create.test.mjs) verify cancellation before commit. [CLI lifecycle tests](../tests/alpha-cli.test.mjs) verify recovery after process loss before and after publication. [Policy tests](../tests/workspace-policy.test.mjs) verify grant and mode ceilings. | Recovery after physical power loss and cancellation during any future long-lived stream or job. |
 | S08–S10 / T08–T10, T17 | [Loopback file assertions](../tests/local-alpha.test.mjs) verify bounded reads and creates, protected paths, metadata, encodings, conflict responses and replacement-root denial. [Native create tests](../tests/workspace-create.test.mjs) verify staged-commit identity changes. The disposable APFS probe verifies detached-root and cross-volume write denial. | Uncontrolled changes during native syscalls, open F03/F05 in-place replacement and nested create requirements. |
 | S12, S16, S17 / T14, T15, T18 | [Loopback tests](../tests/local-alpha.test.mjs) verify published instructions, request bounds, grant-specific behavior and redacted diagnostics. [CLI tests](../tests/alpha-cli.test.mjs) verify startup error redaction. | Egress capture and hosted client behavior, sustained load and edge limits. |
 | S01, S18, S19 / T01, T16 | [Pinned lockfile](../package-lock.json) and [CLI lifecycle tests](../tests/alpha-cli.test.mjs) cover local dependency selection and process recovery. | Tunnel ownership/TLS, production packaging, installer/update provenance and independent sign-off. |

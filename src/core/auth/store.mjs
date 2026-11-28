@@ -8,7 +8,7 @@ const credentialModels = new Set(['AuthorizationCode', 'AccessToken', 'RefreshTo
 
 export class OAuthStateUnavailable extends Error {}
 
-function validateWorkspaceGrant(grant, id, familyId) {
+function validateWorkspaceGrant(grant, id, familyId, { allowLegacy = false } = {}) {
   const capabilities = grant?.capabilities
   if (!grant || typeof grant.grantId !== 'string' || !/^[a-zA-Z0-9_-]{20,256}$/.test(grant.grantId) ||
       id !== familyId || digest(grant.grantId) !== id || typeof grant.workspaceId !== 'string' ||
@@ -20,6 +20,9 @@ function validateWorkspaceGrant(grant, id, familyId) {
         !/^[a-f0-9]{64}$/.test(grant.redirectDigest)))) {
     throw new Error('Workspace grant binding is invalid')
   }
+  const bound = grant.clientId !== undefined && grant.redirectDigest !== undefined
+  if (!bound && !allowLegacy) throw new Error('Workspace grant lacks an exact registration binding')
+  return bound
 }
 
 export function openOAuthStore(path, onGrantRevoked = () => {}) {
@@ -95,7 +98,21 @@ function initializeStore(db, onGrantRevoked) {
     return payload
   }
   const bindings = `${select} WHERE model = 'WorkspaceGrant'`
-  for (const row of db.prepare(bindings).iterate()) decode(row, 'WorkspaceGrant')
+  const revoke = db.prepare("DELETE FROM oauth_records WHERE grant_id = ? OR (model = 'Grant' AND id = ?)")
+  const legacy = []
+  for (const row of db.prepare(bindings).iterate()) {
+    if (!validateWorkspaceGrant(JSON.parse(row.payload), row.id, row.grant_id, { allowLegacy: true })) legacy.push(row.id)
+  }
+  if (legacy.length) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      for (const key of legacy) revoke.run(key, key)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
   const markStage = db.prepare(`
     INSERT INTO staged_writes (name, inode) SELECT ?, ? WHERE (SELECT count(*) FROM staged_writes) < 64
   `)
@@ -115,7 +132,6 @@ function initializeStore(db, onGrantRevoked) {
   const listBindings = db.prepare(`${bindings} AND expires > ?`)
   const remove = db.prepare('DELETE FROM oauth_records WHERE model = ? AND id = ?')
   const consume = db.prepare('UPDATE oauth_records SET consumed = ? WHERE model = ? AND id = ? AND consumed IS NULL AND expires > ?')
-  const revoke = db.prepare("DELETE FROM oauth_records WHERE grant_id = ? OR (model = 'Grant' AND id = ?)")
   const selectedWorkspace = db.prepare('SELECT path, workspace_id AS id FROM workspace_selection WHERE slot = 1')
   const saveWorkspace = db.prepare(`
     INSERT INTO workspace_selection (slot, path, workspace_id) VALUES (1, ?, ?)

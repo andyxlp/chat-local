@@ -5,6 +5,8 @@ const pairingLifetime = 180
 const owner = 'local-owner'
 const scope = 'workspace'
 const fingerprintRedirect = uri => createHash('sha256').update(uri).digest('hex')
+const staticClientFields = new Set(['client_id', 'client_name', 'redirect_uris', 'token_endpoint_auth_method', 'client_secret'])
+const localClientAuthMethods = ['none', 'client_secret_basic', 'client_secret_post']
 
 function renderPairing(response, pairing, status = 200) {
   const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -38,13 +40,16 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
           const url = new URL(uri)
           return url.protocol === 'https:' && !url.username && !url.password && !url.hash
         })) throw new Error('Each OAuth client needs a unique ID and exact HTTPS redirect')
+    const { token_endpoint_auth_method = 'client_secret_basic' } = client
+    if (!localClientAuthMethods.includes(token_endpoint_auth_method) ||
+        Object.keys(client).some(key => !staticClientFields.has(key))) {
+      throw new Error('Use static OAuth client metadata and a supported token authentication method')
+    }
     clientRedirects.set(client.client_id, new Set(client.redirect_uris.map(fingerprintRedirect)))
   }
   const workspaceGrants = new adapter('WorkspaceGrant')
   function matchesRegistration(binding, clientId) {
-    const redirects = clientRedirects.get(clientId)
-    return binding && redirects && (binding.clientId === undefined || binding.clientId === clientId) &&
-      (binding.redirectDigest === undefined || redirects.has(binding.redirectDigest))
+    return binding && binding.clientId === clientId && clientRedirects.get(clientId)?.has(binding.redirectDigest)
   }
   const policy = interactionPolicy.base()
   policy.add(new interactionPolicy.Prompt({ name: 'chatlocal' },
@@ -53,6 +58,8 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const provider = new Provider(resource.origin, {
     adapter,
+    clientAuthMethods: localClientAuthMethods,
+    async fetch() { throw new Error('OAuth outbound HTTP is disabled') },
     clients: clients.map(client => ({
       ...client, id_token_signed_response_alg: 'ES256', application_type: 'web', response_types: ['code'],
       grant_types: ['authorization_code', 'refresh_token'],

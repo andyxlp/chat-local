@@ -120,7 +120,8 @@ test('workspace grant records fail closed when a stored binding has invalid shap
   t.after(() => rm(directory, { force: true, recursive: true }))
   const path = join(directory, 'oauth.sqlite')
   const grantId = 'synthetic-workspace-grant-id'
-  const grant = { grantId, workspaceId: 'a'.repeat(64), capabilities: ['read'], expiresAt: Date.now() + 60_000 }
+  const grant = { grantId, workspaceId: 'a'.repeat(64), capabilities: ['read'], expiresAt: Date.now() + 60_000,
+    clientId: 'fixture-client', redirectDigest: 'b'.repeat(64) }
   const initial = openOAuthStore(path)
   try {
     await new initial.Adapter('WorkspaceGrant').upsert(grantId, grant, 60)
@@ -162,6 +163,43 @@ test('workspace grant records fail closed when a stored binding has invalid shap
     assert.deepEqual(await new recovered.Adapter('WorkspaceGrant').find(grantId), grant)
   } finally {
     recovered.close()
+  }
+})
+
+test('startup revokes OAuth families that lack an exact local registration binding', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-legacy-grant-')
+  t.after(() => rm(directory, { force: true, recursive: true }))
+  const path = join(directory, 'oauth.sqlite')
+  const valid = { grantId: 'current-synthetic-grant-id', workspaceId: 'a'.repeat(64), capabilities: ['read'],
+    expiresAt: Date.now() + 60_000, clientId: 'fixture-client', redirectDigest: 'b'.repeat(64) }
+  const legacy = { ...valid, grantId: 'legacy-synthetic-grant-id' }
+  const credentials = [['AccessToken', 'legacy-access'], ['RefreshToken', 'legacy-refresh'], ['AuthorizationCode', 'legacy-code']]
+  const initial = openOAuthStore(path)
+  try {
+    for (const binding of [valid, legacy]) await new initial.Adapter('WorkspaceGrant').upsert(binding.grantId, binding, 60)
+    await new initial.Adapter('Grant').upsert(legacy.grantId, { clientId: legacy.clientId }, 60)
+    for (const [model, id] of credentials) await new initial.Adapter(model).upsert(id, { grantId: legacy.grantId }, 60)
+    await new initial.Adapter('AccessToken').upsert('current-access', { grantId: valid.grantId }, 60)
+  } finally {
+    initial.close()
+  }
+  const fixture = new DatabaseSync(path)
+  try {
+    fixture.prepare(`UPDATE oauth_records SET payload = json_remove(payload, '$.redirectDigest')
+      WHERE model = 'WorkspaceGrant' AND json_extract(payload, '$.grantId') = ?`).run(legacy.grantId)
+  } finally {
+    fixture.close()
+  }
+  const migrated = openOAuthStore(path)
+  try {
+    assert.deepEqual(migrated.listGrants(), [valid])
+    assert.equal(await new migrated.Adapter('Grant').find(legacy.grantId), undefined)
+    for (const [model, id] of credentials) assert.equal(await new migrated.Adapter(model).find(id), undefined)
+    assert.equal((await new migrated.Adapter('AccessToken').find('current-access')).grantId, valid.grantId)
+    const { redirectDigest, ...unbound } = legacy
+    await assert.rejects(new migrated.Adapter('WorkspaceGrant').upsert(unbound.grantId, unbound, 60))
+  } finally {
+    migrated.close()
   }
 })
 

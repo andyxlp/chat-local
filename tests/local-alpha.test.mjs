@@ -239,6 +239,24 @@ test('shutdown retains the daemon lease while an accepted OAuth request settles'
   await shutdown
 })
 
+test('local OAuth accepts only static client registration metadata', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-client-metadata-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const state = join(directory, 'state')
+  await mkdir(state, { mode: 0o700 })
+  const client = { client_id: 'metadata-fixture', redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' }
+  for (const registration of [
+    { ...client, jwks_uri: 'https://example.invalid/client-keys' },
+    { ...client, token_endpoint_auth_method: 'client_secret_jwt', client_secret: 'synthetic-secret-1234567890123' },
+  ]) {
+    await assert.rejects(async () => {
+      const service = await startLocalAlpha(state, { client: registration })
+      await service.close()
+    }, /Use static OAuth client metadata and a supported token authentication method/)
+    await assert.rejects(stat(join(state, 'control.sock')), { code: 'ENOENT' })
+  }
+})
+
 test('fresh local service keeps remote disabled and control private', async t => {
   const stateDirectory = await mkdtemp('/tmp/chatlocal-alpha-')
   t.after(() => rm(stateDirectory, { recursive: true, force: true }))
