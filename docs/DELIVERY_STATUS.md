@@ -466,6 +466,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F18/S07/S08/S20/T07/T08/T10 · `feature/chatlocal-v1`, baseline `e4e4eb7`. Only the latest authenticated workspace selection or clear request can commit its result. An earlier request whose filesystem validation finishes late returns `CONTROL_REJECTED` without changing the remembered folder or access mode.
 - The loopback regression holds an earlier selection inside directory validation while the owner clears the workspace. The old request previously returned 204 and restored its selection. It now returns 409, and the clear survives restart. The focused test, `npm test` (50/50), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Native folder-picker behavior remains unverified.
 
+### Recheck the workspace when the owner approves OAuth consent
+
+- 2026-11-28 · partial S04/S06/S08/S13/S20/T03/T06/T08/T10 · `feature/chatlocal-v1`, baseline `c3bfc7e`. The owner approval control rechecks the selected directory's identity before recording consent. If the folder is unavailable, ChatLocal pauses and closes pending pairings. A newer mode or workspace decision takes precedence over an approval still being validated.
+- The synthetic OAuth test moved the selected folder and put a symlink at its original path. The same local approval previously returned 204. It now returns `WORKSPACE_UNAVAILABLE`, the browser continuation returns 410, and existing MCP access reports `REMOTE_PAUSED`. Restoring the original folder allows the owner to resume Review. `npm test` (50/50) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The native file helper still verifies containment when tools run.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

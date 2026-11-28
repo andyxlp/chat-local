@@ -271,10 +271,22 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
         }
         if (request.url === '/approve' || request.url === '/deny') {
           const approve = request.url === '/approve'
-          const binding = approve && state.remoteEnabled ? {
-            workspaceId: workspace.id,
-            capabilities: state.mode === 'edit' ? ['read', 'write'] : ['read'],
-          } : undefined
+          let binding
+          if (approve && state.remoteEnabled) {
+            const revision = modeRevision
+            const available = await resolveWorkspace({ path: workspace.canonicalPath, id: workspace.id })
+            if (response.destroyed) return
+            if (modeRevision !== revision) return json(response, 409, { error: 'CONTROL_REJECTED' })
+            if (!available) {
+              await setMode('off')
+              store.activity.record('pairing_approve', 'denied')
+              return json(response, 409, { error: 'WORKSPACE_UNAVAILABLE' })
+            }
+            binding = {
+              workspaceId: available.id,
+              capabilities: state.mode === 'edit' ? ['read', 'write'] : ['read'],
+            }
+          }
           const decided = (!approve || binding) && issuer?.decidePairing(input.id, input.code, binding)
           store.activity.record(approve ? 'pairing_approve' : 'pairing_deny',
             decided ? 'success' : 'denied', decided?.clientId)
