@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { syncBuiltinESMExports } from 'node:module'
+import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { openWorkspace, WorkspaceOutcomeUnknown } from '../src/core/files/workspace.mjs'
@@ -178,6 +179,50 @@ test('a killed helper at the commit handoff leaves the create outcome unconfirme
     assert.deepEqual(await readdir(root), [])
     assert.deepEqual(await readdir(state), [])
   } finally {
+    intercept.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
+test('a canceled native read settles only after the helper closes', { timeout: 5000 }, async t => {
+  const temp = await mkdtemp('/tmp/chatlocal-read-cancel-')
+  t.after(() => rm(temp, { force: true, recursive: true }))
+  const root = join(temp, 'workspace')
+  const state = join(temp, 'state')
+  await mkdir(root)
+  await mkdir(state, { mode: 0o700 })
+  const workspace = await openWorkspace(root, state)
+  const started = Promise.withResolvers()
+  const closed = Promise.withResolvers()
+  const originalSpawn = spawn
+  let releaseClose
+  const intercept = t.mock.method(childProcess, 'spawn', (command, args, options) => {
+    if (args[0] !== 'read') return originalSpawn(command, args, options)
+    const child = originalSpawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], options)
+    child.once('spawn', started.resolve)
+    const emit = child.emit.bind(child)
+    child.emit = (event, ...values) => {
+      if (event !== 'close') return emit(event, ...values)
+      releaseClose = () => emit(event, ...values)
+      closed.resolve()
+      return true
+    }
+    return child
+  })
+  syncBuiltinESMExports()
+  const controller = new AbortController()
+  try {
+    const reading = workspace.read('fixture.txt', controller.signal).catch(error => error)
+    await started.promise
+    controller.abort()
+    await closed.promise
+    assert.equal(await Promise.race([reading, delay(25, 'settling')]), 'settling')
+    releaseClose()
+    releaseClose = undefined
+    assert.equal((await reading).name, 'AbortError')
+  } finally {
+    controller.abort()
+    releaseClose?.()
     intercept.mock.restore()
     syncBuiltinESMExports()
   }

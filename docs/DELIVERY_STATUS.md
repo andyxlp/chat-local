@@ -391,6 +391,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F02/S09/S16/T08/T14/T17 · `feature/chatlocal-v1`, baseline `e9f7937`. `read_files` now reserves space for every item status within the 128 KiB serialized structured result budget. An item whose contents cannot fit receives `LIMIT_EXCEEDED`. Earlier results and later items that fit remain available in order. The accounting includes JSON escaping and the result envelope. The MCP text fallback represents the same result separately on the wire.
 - The authenticated fixture previously received one batch-level failure when the second file exceeded the remaining budget. It now verifies the first file's content and hash, a per-file limit error for the escaped text, the invalid-encoding and protected-path outcomes, a later small read, and the final byte cap. The focused test, `npm test` (39/39), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Hosted-client payload limits remain unverified.
 
+### Wait for canceled native reads to close
+
+- 2026-11-28 · partial S06/S16/R06/R08/T06 · `feature/chatlocal-v1`, baseline `3fa2706`. Native workspace operations record process errors and settle when the child and its streams close. This preserves the request slot and the shutdown wait after a read cancellation. Create recovery also waits for the cleanup helper to close.
+- The regression substitutes a controlled child to reproduce Node's abort-before-close event sequence. The old read promise rejected while the close notification was pending. It now remains pending until close and returns the original abort error. The focused lifecycle tests, `npm test` (40/40), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The loopback suite continues to exercise native search cancellation and real create cleanup. Long-lived job cancellation remains outside this phase.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

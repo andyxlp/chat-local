@@ -1,6 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { once } from 'node:events'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -83,6 +82,7 @@ export async function openWorkspace(path, stateDirectory) {
       const chunks = []
       let size = 0
       let commitRequested = false
+      let childError
       child.stdout.on('data', chunk => {
         size += chunk.length
         if (creating) {
@@ -95,17 +95,22 @@ export async function openWorkspace(path, stateDirectory) {
         else chunks.push(chunk)
       })
       child.stdin.on('error', () => child.kill())
-      child.on('error', error => reject(commitRequested ? new WorkspaceOutcomeUnknown() : error))
+      // Node can report cancellation before the process closes its streams.
+      child.on('error', error => { childError ??= error })
       child.on('close', async (code, killedBy) => {
         if (creating) signal?.removeEventListener('abort', cancelCreate)
         if (stagingName && killedBy) {
           const cleanup = spawn(helper, ['discard', ...args, stagingName], {
             stdio: 'ignore', env: {}, timeout: 1000,
           })
-          await once(cleanup, 'close').catch(() => {})
+          await new Promise(resolve => {
+            cleanup.on('error', () => {})
+            cleanup.once('close', resolve)
+          })
         }
         const truncated = action === 'list' && code === 3
-        if (commitRequested && code === null) reject(new WorkspaceOutcomeUnknown())
+        if (commitRequested && (code === null || childError)) reject(new WorkspaceOutcomeUnknown())
+        else if (childError) reject(childError)
         else if (code === 2 && creating) reject(new WorkspaceConflict('File already exists'))
         else if (code === 3 && !truncated) reject(new WorkspaceLimit('Workspace operation limit reached'))
         else if ((code !== 0 && !truncated) || size > limit) reject(new Error('File unavailable'))
