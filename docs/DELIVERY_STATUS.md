@@ -461,6 +461,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S03/S04/S05/S06/T03/T04/T05 · `feature/chatlocal-v1`, baseline `4fa8a8c`. The initial browser handoff saves a short-lived provider grant for the remaining pairing window. ChatLocal persists the workspace grant only after the provider has generated a code for the matching approval and before releasing the browser response. The completed grant keeps the configured lifetime. An abandoned handoff can expire without leaving an active workspace grant.
 - The loopback regression previously found an active workspace grant immediately after the first browser redirect. It now verifies that both paused and expired handoffs leave the previous grant list intact and yield no code. The same test exchanges a completed code and exercises durable refresh, revocation, and grant ceilings. `npm test` (50/50) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Abrupt process loss during code delivery and hosted OAuth remain unverified.
 
+### Keep a newer workspace decision when an earlier check finishes late
+
+- 2026-11-28 · partial F18/S07/S08/S20/T07/T08/T10 · `feature/chatlocal-v1`, baseline `e4e4eb7`. Only the latest authenticated workspace selection or clear request can commit its result. An earlier request whose filesystem validation finishes late returns `CONTROL_REJECTED` without changing the remembered folder or access mode.
+- The loopback regression holds an earlier selection inside directory validation while the owner clears the workspace. The old request previously returned 204 and restored its selection. It now returns 409, and the clear survives restart. The focused test, `npm test` (50/50), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Native folder-picker behavior remains unverified.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

@@ -68,6 +68,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   }
   let pause = new AbortController()
   let modeRevision = 0
+  let workspaceRevision = 0
   const activeByGrant = new Map()
   const activeByClient = new Map()
   const pendingWorkspaceOperations = new Set()
@@ -233,8 +234,10 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
             if (input.path !== null && (typeof input.path !== 'string' || !isAbsolute(input.path))) {
               return json(response, 400, { error: 'INVALID_WORKSPACE' })
             }
+            const revision = ++workspaceRevision
             const selected = input.path === null ? undefined : await selectWorkspace(input.path)
             if (stopping || response.destroyed) return
+            if (workspaceRevision !== revision) return json(response, 409, { error: 'CONTROL_REJECTED' })
             store.rememberWorkspace(selected)
             workspace = selected
             state.workspaceId = selected?.id ?? null

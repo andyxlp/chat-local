@@ -5,7 +5,7 @@ import { createServer, request, ServerResponse } from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chmod, link, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import fsPromises, { chmod, link, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import Provider from 'oidc-provider'
@@ -368,7 +368,31 @@ test('the owner-selected workspace survives restart with access off and requires
   await restart()
   assert.deepEqual(await ownerStatus(), approvedStatus)
   assert.deepEqual(await ownerGet('/workspace'), originalDetails)
-  assert.equal((await ownerPost('/workspace', { path: null })).status, 204)
+  const startedChecking = Promise.withResolvers()
+  const finishChecking = Promise.withResolvers()
+  const resolvePath = realpath
+  const holdSelection = t.mock.method(fsPromises, 'realpath', async (path, options) => {
+    if (path === override) {
+      startedChecking.resolve()
+      await finishChecking.promise
+    }
+    return resolvePath(path, options)
+  })
+  syncBuiltinESMExports()
+  try {
+    const olderSelection = ownerPost('/workspace', { path: override })
+    await startedChecking.promise
+    assert.equal((await ownerPost('/workspace', { path: null })).status, 204)
+    finishChecking.resolve()
+    const rejected = await olderSelection
+    assert.equal(rejected.status, 409)
+    assert.deepEqual(JSON.parse(rejected.body), { error: 'CONTROL_REJECTED' })
+    assert.deepEqual(await ownerGet('/workspace'), noWorkspace)
+  } finally {
+    finishChecking.resolve()
+    holdSelection.mock.restore()
+    syncBuiltinESMExports()
+  }
   await restart()
   assert.deepEqual(await ownerStatus(), { ...approvedStatus, workspaceId: null })
   assert.deepEqual(await ownerGet('/workspace'), noWorkspace)
