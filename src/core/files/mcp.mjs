@@ -145,7 +145,7 @@ async function write(workspace, args, signal, expiresAt, prepared) {
   return { content: [{ type: 'text', text: 'Created file' }], structuredContent: metadata }
 }
 
-export function workspaceHandler(workspace, grant, state, accessSignal, activity, trackOperation) {
+export function workspaceHandler(workspace, grant, state, accessSignal, activity, trackOperation, publicationEnabled) {
   return toNodeHandler(createMcpHandler(() => {
     const server = new McpServer({ name: 'ChatLocal', version: '0.0.0' }, { instructions })
     const register = (name, options, capability, operation) => server.registerTool(name, options, (args, extra) => trackOperation(async () => {
@@ -247,15 +247,17 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => result(await search(workspace, args, signal)))
     register('write_file', {
-      description: 'Create a new UTF-8 or BOM-marked UTF-16 file. Existing paths require a matching hash and supported replacement.',
+      description: publicationEnabled ? 'Create a new UTF-8 or BOM-marked UTF-16 fixture file.' : 'File publication is unavailable.',
       inputSchema: inputSchemas.write_file,
       annotations: { readOnlyHint: false, destructiveHint: true },
-    }, 'write', (args, signal) => write(workspace, args, signal, grant.expiresAt))
+    }, 'write', (args, signal) => publicationEnabled
+      ? write(workspace, args, signal, grant.expiresAt) : failure('PUBLICATION_UNAVAILABLE'))
     register('write_files', {
-      description: 'Create multiple files after preflight. Returns per-file outcomes and can partially succeed.',
+      description: publicationEnabled ? 'Create fixture files after preflight and return per-file outcomes.' : 'File publication is unavailable.',
       inputSchema: inputSchemas.write_files,
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', async ({ files }, signal) => {
+      if (!publicationEnabled) return failure('PUBLICATION_UNAVAILABLE')
       const seen = new Set()
       const prepared = []
       for (const file of files) {

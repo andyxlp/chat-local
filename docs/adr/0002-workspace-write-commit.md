@@ -1,6 +1,6 @@
 # Workspace write commit boundary
 
-Status is applied for the loopback alpha. General in-place replacement and nested creation remain open under F03/F05 and S08/S10.
+Status is applied to the synthetic loopback demo and automated fixtures. The standard launcher gates publication pending commit-time containment review. General in-place replacement and nested creation remain open under F03/F05 and S08/S10.
 
 ## Required behavior
 

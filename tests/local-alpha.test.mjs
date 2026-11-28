@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import Provider from 'oidc-provider'
 import { connectHarness } from './support/mcp-harness.mjs'
-import { startLocalAlpha } from '../src/core/local-alpha.mjs'
+import { startLocalAlpha, startSyntheticLocalAlpha } from '../src/core/local-alpha.mjs'
 import { fixtureRedirect, pairSyntheticClient } from '../scripts/synthetic-oauth.mjs'
 
 function control(socketPath, path, options = {}) {
@@ -99,7 +99,7 @@ test('an admitted create holds capacity through disconnect and daemon shutdown',
   await mkdir(workspace)
   await mkdir(state, { mode: 0o700 })
   const clientId = 'drain-fixture'
-  const service = await startLocalAlpha(state, {
+  const service = await startSyntheticLocalAlpha(state, {
     workspace, client: { client_id: clientId, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' },
   })
   t.after(async () => {
@@ -290,6 +290,47 @@ test('fresh local service keeps remote disabled and control private', async t =>
   }
 })
 
+test('the standard local alpha permits edit previews and refuses file publication', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-publication-gate-')
+  const state = join(directory, 'state')
+  const workspace = join(directory, 'workspace')
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(workspace)
+  await writeFile(join(workspace, 'sample.txt'), 'preview fixture')
+  const clientId = 'publication-fixture'
+  const service = await startLocalAlpha(state, {
+    workspace, client: { client_id: clientId, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' },
+  })
+  t.after(async () => {
+    await service.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const post = (path, payload) => control(join(state, 'control.sock'), path, {
+    method: 'POST', headers: { authorization: service.controlAuthorization }, body: JSON.stringify(payload),
+  })
+  assert.equal((await post('/mode', { mode: 'edit' })).status, 204)
+  const authorization = await pairSyntheticClient({
+    mcpUrl: service.mcpUrl, clientId,
+    decide: async pairing => (await post('/approve', pairing)).status === 204,
+  })
+  const { client } = await connectHarness({ url: service.mcpUrl, authorization })
+  try {
+    const call = (name, args) => client.callTool({ name, arguments: args })
+    const read = await call('read_file', { path: 'sample.txt' })
+    const edit = { path: 'sample.txt', expected_sha256: read.structuredContent.sha256, old_text: 'fixture', new_text: 'approved' }
+    assert.equal((await call('edit_file', { ...edit, preview: true })).content[0].text, 'preview approved')
+    assert.equal((await call('edit_file', edit)).structuredContent.code, 'REPLACEMENT_UNAVAILABLE')
+    const file = { path: 'new.txt', content: 'synthetic publication attempt' }
+    assert.equal((await call('write_file', file)).structuredContent.code, 'PUBLICATION_UNAVAILABLE')
+    assert.equal((await call('write_files', { files: [file] })).structuredContent.code, 'PUBLICATION_UNAVAILABLE')
+    assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), 'preview fixture')
+    assert.deepEqual(await readdir(workspace), ['sample.txt'])
+    assert.equal((await readdir(state)).some(name => name.startsWith('.chatlocal-')), false)
+  } finally {
+    await client.close()
+  }
+})
+
 test('the owner-selected workspace survives restart with access off and requires the same directory identity', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-selection-')
   const state = join(directory, 'state')
@@ -461,7 +502,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     { client_id: secondClientId, redirect_uris: [secondRedirect],
       token_endpoint_auth_method: 'client_secret_basic', client_secret: secondSecret },
   ] }
-  let service = await startLocalAlpha(state, config)
+  let service = await startSyntheticLocalAlpha(state, config)
   t.after(() => service.close())
   const { createHash } = await import('node:crypto')
   const verifier = 'v'.repeat(48)
@@ -1191,7 +1232,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   }
   const port = Number(service.mcpUrl.port)
   await service.close()
-  service = await startLocalAlpha(state, { ...config, port })
+  service = await startSyntheticLocalAlpha(state, { ...config, port })
   assert.deepEqual(JSON.parse((await history()).body).events, events)
   assert.equal((await post('/activity/clear', {})).status, 204)
   assert.deepEqual(JSON.parse((await history()).body).events, [])
@@ -1660,7 +1701,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const replacementRedirect = 'https://example.invalid/new-callback'
   const restartWithRedirects = async (redirect_uris, listenPort = port) => {
     await service.close()
-    service = await startLocalAlpha(state, {
+    service = await startSyntheticLocalAlpha(state, {
       ...config, port: listenPort,
       client: [{ ...config.client[0], redirect_uris }, config.client[1]],
     })

@@ -50,7 +50,15 @@ async function body(request) {
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, bytes)))
 }
 
-export async function startLocalAlpha(stateDirectory, { client, workspace: workspacePath, port = 0 } = {}) {
+export function startLocalAlpha(stateDirectory, options) {
+  return startAlpha(stateDirectory, options, false)
+}
+
+export function startSyntheticLocalAlpha(stateDirectory, options) {
+  return startAlpha(stateDirectory, options, true)
+}
+
+async function startAlpha(stateDirectory, { client, workspace: workspacePath, port = 0 } = {}, synthetic) {
   const directory = await lstat(stateDirectory, { bigint: true })
   if (!directory.isDirectory() || directory.uid !== BigInt(process.getuid()) || (directory.mode & 0o777n) !== 0o700n) {
     throw new Error('State directory must be owned by the current user with mode 0700')
@@ -59,6 +67,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
   const controlAuthorization = 'Bearer ' + randomBytes(32).toString('hex')
   const controlCredential = Buffer.from(controlAuthorization)
   let workspace
+  let publicationWorkspaceId
   const state = { remoteEnabled: false, mode: 'review', workspaceId: null }
   const selectWorkspace = path => openWorkspace(path, stateDirectory, { stagingJournal: store.stagingJournal, stateArgs })
   async function resolveWorkspace(selection) {
@@ -392,7 +401,8 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
       const { workspaceHandler } = await import('./files/mcp.mjs')
       const { signal, trackOperation } = admitted
       if (signal.aborted) return
-      return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation)(request, response)
+      const publicationEnabled = selected.id === publicationWorkspaceId
+      return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation, publicationEnabled)(request, response)
     } catch {
       if (response.headersSent || response.destroyed) return response.destroy()
       return json(response, 500, { error: failure })
@@ -409,6 +419,7 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'), cancelGrant)
     await recoverStagedWrites(stateArgs, store.stagingJournal)
     workspace = workspacePath ? await selectWorkspace(workspacePath) : await resolveWorkspace(store.workspaceSelection())
+    if (synthetic && workspacePath) publicationWorkspaceId = workspace.id
     state.workspaceId = workspace?.id ?? null
     await listen(control, { path: socketPath })
     await chmod(socketPath, 0o600)

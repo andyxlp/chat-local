@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { requestControl } from '../src/cli/control.mjs'
-import { startLocalAlpha } from '../src/core/local-alpha.mjs'
+import { startSyntheticLocalAlpha } from '../src/core/local-alpha.mjs'
 import { fixtureRedirect, pairSyntheticClient } from './synthetic-oauth.mjs'
 
 const clientId = 'chatlocal-demo'
@@ -19,7 +19,7 @@ async function demo(directory) {
   await mkdir(state, { mode: 0o700 })
   await mkdir(workspace, { mode: 0o700 })
   await writeFile(join(workspace, 'sample.txt'), fixture)
-  const service = await startLocalAlpha(state, {
+  const service = await startSyntheticLocalAlpha(state, {
     workspace,
     client: { client_id: clientId, redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none' },
   })

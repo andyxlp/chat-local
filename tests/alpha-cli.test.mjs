@@ -8,7 +8,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { startLocalAlpha } from '../src/core/local-alpha.mjs'
+import { startLocalAlpha, startSyntheticLocalAlpha } from '../src/core/local-alpha.mjs'
 import { requestControl } from '../src/cli/control.mjs'
 import { fixtureRedirect, pairSyntheticClient } from '../scripts/synthetic-oauth.mjs'
 import { connectHarness } from './support/mcp-harness.mjs'
@@ -218,7 +218,7 @@ async function verifyCreateCrashRecovery(t, published) {
   const script = `
     import childProcess from 'node:child_process'
     import { syncBuiltinESMExports } from 'node:module'
-    import { startLocalAlpha } from ${JSON.stringify(moduleUrl.href)}
+    import { startSyntheticLocalAlpha } from ${JSON.stringify(moduleUrl.href)}
     const spawn = childProcess.spawn
     childProcess.spawn = (command, args, options) => {
       const child = spawn(command, args, options)
@@ -242,7 +242,7 @@ async function verifyCreateCrashRecovery(t, published) {
       return child
     }
     syncBuiltinESMExports()
-    const service = await startLocalAlpha(process.argv[1], {
+    const service = await startSyntheticLocalAlpha(process.argv[1], {
       workspace: process.argv[2], client: JSON.parse(process.argv[3]),
     })
     process.send({ url: service.mcpUrl.href, control: service.controlAuthorization })
@@ -312,7 +312,7 @@ async function verifyCreateCrashRecovery(t, published) {
     await delay(20)
   }
   assert.equal(await readFile(presentBeforeRestart, 'utf8'), 'synthetic staged bytes')
-  const recovered = await startLocalAlpha(state, { workspace, client, port: Number(mcpUrl.port) })
+  const recovered = await startSyntheticLocalAlpha(state, { workspace, client, port: Number(mcpUrl.port) })
   try {
     assert.equal(recovered.mcpUrl.href, url)
     const denied = await fetch(url, { headers: { authorization } })
