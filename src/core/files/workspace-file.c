@@ -58,12 +58,20 @@ static int staging_name(const char *name) {
     return strlen(suffix) == 24 && strspn(suffix, "0123456789abcdef") == 24;
 }
 
-static int discard_staged_file(int stage, const char *name) {
+static int same_named_stage(int stage, const char *name, int fd) {
+    struct stat pinned, named;
+    return !fstat(fd, &pinned) && !fstatat(stage, name, &named, AT_SYMLINK_NOFOLLOW) &&
+        pinned.st_ino == named.st_ino && pinned.st_dev == named.st_dev && named.st_nlink == 1;
+}
+
+static int discard_staged_file(int stage, const char *name, dev_t device, const char *inode) {
     struct stat entry;
-    if (!staging_name(name)) return 1;
+    errno = 0;
+    uintmax_t expected = strtoumax(inode, NULL, 10);
+    if (!staging_name(name) || strspn(inode, "0123456789") != strlen(inode) || errno || !expected) return 1;
     if (fstatat(stage, name, &entry, AT_SYMLINK_NOFOLLOW)) return errno != ENOENT;
     if (!S_ISREG(entry.st_mode) || (entry.st_mode & 0777) != 0600 || entry.st_nlink != 1 ||
-        entry.st_uid != getuid()) return 1;
+        entry.st_uid != getuid() || entry.st_dev != device || (uintmax_t)entry.st_ino != expected) return 1;
     return unlinkat(stage, name, 0) != 0;
 }
 
@@ -90,6 +98,14 @@ static int write_all(int fd, const unsigned char *buffer, size_t size) {
         size -= (size_t)count;
     }
     return 0;
+}
+
+static int send_stage_identity(int fd) {
+    struct stat staged;
+    unsigned char ready[32];
+    if (fstat(fd, &staged)) return 1;
+    int length = snprintf((char *)ready, sizeof(ready), "R%ju\n", (uintmax_t)staged.st_ino);
+    return length < 1 || (size_t)length >= sizeof(ready) || write_all(STDOUT_FILENO, ready, (size_t)length);
 }
 
 static int read_exact(int fd, unsigned char *buffer, size_t size) {
@@ -204,11 +220,12 @@ int main(int argc, char **argv) {
         close(state);
         return 0;
     }
-    if (argc != 9 && argc != 11) return 1;
+    if (argc < 9 || argc > 11) return 1;
     const char *action = argv[1], *root = argv[2], *name = argv[8];
     int list = !strcmp(action, "list");
     int create = !strcmp(action, "create");
-    if (argc != (create ? 11 : 9)) return 1;
+    int discard = !strcmp(action, "discard");
+    if (argc != (create ? 11 : discard ? 10 : 9)) return 1;
     int info = !strcmp(action, "info");
     int root_info = info && !strcmp(name, ".");
     if (strlen(name) > 512 || (create && !safe_name(name))) return 1;
@@ -216,7 +233,7 @@ int main(int argc, char **argv) {
     struct stat staging_identity = directory_identity(argv[6], argv[7]);
     int stage = open_private_state(staging, &staging_identity);
     if (stage < 0) return 1;
-    if (!strcmp(action, "discard")) return discard_staged_file(stage, name);
+    if (discard) return discard_staged_file(stage, name, staging_identity.st_dev, argv[9]);
     struct stat approved = directory_identity(argv[3], argv[4]);
     int rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
     if (rootfd < 0 || !same_root(rootfd, root, &approved)) return 1;
@@ -294,20 +311,18 @@ int main(int argc, char **argv) {
     if (!staging_name(temp)) return 1;
     int fd = openat(stage, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return 1;
-    struct stat pinned, named;
     // The daemon authorizes the rename only after staging and a fresh cancellation check.
     int success = !write_all(fd, buffer, size) && !fsync(fd) &&
-        !write_all(STDOUT_FILENO, (const unsigned char *)"R", 1) &&
+        !send_stage_identity(fd) &&
         wait_for_commit() &&
-        !fstat(fd, &pinned) && !fstatat(stage, temp, &named, AT_SYMLINK_NOFOLLOW) &&
-        pinned.st_ino == named.st_ino && pinned.st_dev == named.st_dev && named.st_nlink == 1 &&
+        same_named_stage(stage, temp, fd) &&
         same_private_state(stage, staging, &staging_identity) && same_root(rootfd, root, &approved);
     int result = 1;
     if (success) {
         if (!renameatx_np(stage, temp, dir, name, RENAME_EXCL | RENAME_NOFOLLOW_ANY)) result = 0;
         else if (errno == EEXIST) result = 2;
     }
-    if (result) unlinkat(stage, temp, 0);
+    if (result && same_named_stage(stage, temp, fd)) unlinkat(stage, temp, 0);
     close(fd);
     return result;
 }

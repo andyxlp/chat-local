@@ -81,13 +81,20 @@ export async function openWorkspace(path, stateDirectory) {
       if (creating) signal?.addEventListener('abort', cancelCreate, { once: true })
       const chunks = []
       let size = 0
+      let ready = ''
+      let stagedInode
       let commitRequested = false
       let childError
       child.stdout.on('data', chunk => {
         size += chunk.length
         if (creating) {
-          if (size !== 1 || chunk[0] !== 0x52) child.kill()
-          else if (!signal?.aborted && Date.now() < commitExpiresAt) {
+          if (size > 22 || stagedInode) return child.kill()
+          ready += chunk.toString('latin1')
+          if (!ready.endsWith('\n')) return
+          const identity = /^R([1-9][0-9]{0,19})\n$/.exec(ready)
+          if (!identity) return child.kill()
+          stagedInode = identity[1]
+          if (!signal?.aborted && Date.now() < commitExpiresAt) {
             commitRequested = true
             child.stdin.end('C')
           } else cancelCreate()
@@ -99,8 +106,8 @@ export async function openWorkspace(path, stateDirectory) {
       child.on('error', error => { childError ??= error })
       child.on('close', async (code, killedBy) => {
         if (creating) signal?.removeEventListener('abort', cancelCreate)
-        if (stagingName && killedBy) {
-          const cleanup = spawn(helper, ['discard', ...args, stagingName], {
+        if (stagedInode && killedBy) {
+          const cleanup = spawn(helper, ['discard', ...args, stagingName, stagedInode], {
             stdio: 'ignore', env: {}, timeout: 1000,
           })
           await new Promise(resolve => {

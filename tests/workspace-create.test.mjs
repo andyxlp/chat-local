@@ -33,11 +33,12 @@ async function withStagedCreate(t, verify) {
       once(child.stdout, 'data').then(([chunk]) => chunk.toString()),
       closed.then(() => 'helper closed'),
     ])
-    assert.equal(ready, 'R')
+    const identity = /^R([1-9][0-9]{0,19})\n$/.exec(ready)
+    assert.ok(identity, ready)
     await verify({
       root, state, closed, stageName,
       kill: () => child.kill('SIGKILL'),
-      discard: () => execFileSync(helper, ['discard', ...dirs, stageName], { timeout: 1000 }),
+      discard: () => execFileSync(helper, ['discard', ...dirs, stageName, identity[1]], { timeout: 1000 }),
       finish(confirmation) {
         child.stdin.end(confirmation)
         return closed
@@ -66,6 +67,14 @@ test('the native recovery action removes only the assigned file left by a killed
     assert.equal(await readFile(join(state, stageName), 'utf8'), 'synthetic staged bytes')
     const kept = '.chatlocal-abcdef0123456789abcdef01'
     await writeFile(join(state, kept), 'unrelated fixture', { mode: 0o600 })
+    const staged = join(state, stageName)
+    const moved = join(state, 'moved-stage')
+    await rename(staged, moved)
+    await writeFile(staged, 'replacement fixture', { mode: 0o600 })
+    assert.throws(discard)
+    assert.equal(await readFile(staged, 'utf8'), 'replacement fixture')
+    await rm(staged)
+    await rename(moved, staged)
     discard()
     assert.deepEqual(await readdir(state), [kept])
     assert.equal(await readFile(join(state, kept), 'utf8'), 'unrelated fixture')
@@ -96,6 +105,19 @@ test('native create rejects an extended ACL added to the state directory before 
     } finally {
       execFileSync('/bin/chmod', ['-a', 'everyone deny delete', state])
     }
+  })
+})
+
+test('native create preserves an unrelated file that replaces its staging entry', async t => {
+  await withStagedCreate(t, async ({ root, state, stageName, finish }) => {
+    const staging = join(state, stageName)
+    const moved = join(state, 'moved-fixture')
+    await rename(staging, moved)
+    await writeFile(staging, 'unrelated fixture', { mode: 0o600 })
+    assert.deepEqual(await finish('C'), [1, null])
+    assert.equal(await readFile(staging, 'utf8'), 'unrelated fixture')
+    assert.equal(await readFile(moved, 'utf8'), 'synthetic staged bytes')
+    assert.deepEqual(await readdir(root), [])
   })
 })
 

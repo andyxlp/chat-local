@@ -396,6 +396,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial S06/S16/R06/R08/T06 · `feature/chatlocal-v1`, baseline `3fa2706`. Native workspace operations record process errors and settle when the child and its streams close. This preserves the request slot and the shutdown wait after a read cancellation. Create recovery also waits for the cleanup helper to close.
 - The regression substitutes a controlled child to reproduce Node's abort-before-close event sequence. The old read promise rejected while the close notification was pending. It now remains pending until close and returns the original abort error. The focused lifecycle tests, `npm test` (40/40), and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). The loopback suite continues to exercise native search cancellation and real create cleanup. Long-lived job cancellation remains outside this phase.
 
+### Bind staging cleanup to the original file
+
+- 2026-11-28 · partial S08/S10/R08/T08/T17/T22 · `feature/chatlocal-v1`, baseline `604807a`. Native create cleanup now compares the entry with the open staged file before removing it. The staging acknowledgment also carries the file's inode. If the helper is killed after reporting that identity, daemon-initiated cleanup requires the same inode, device, private state directory, and file permissions.
+- Disposable fixtures moved the staged file and put another regular file at the same name. Previously, both the failed-commit cleanup and the killed-helper recovery action removed the replacement. Both now preserve it. The recovery test also verifies that cleanup removes the original when restored to its assigned name. `npm test` (41/41) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). An interruption before acknowledgment or loss of both processes may still leave staged bytes. Cleanup checks identity immediately before unlinking within owner-private storage.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.
