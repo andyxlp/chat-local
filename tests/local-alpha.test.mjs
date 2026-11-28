@@ -369,11 +369,16 @@ test('the owner-selected workspace survives restart with access off and requires
   assert.deepEqual(await ownerStatus(), approvedStatus)
   assert.deepEqual(await ownerGet('/workspace'), originalDetails)
   const startedChecking = Promise.withResolvers()
+  const startedStatusCheck = Promise.withResolvers()
   const finishChecking = Promise.withResolvers()
   const resolvePath = realpath
   const holdSelection = t.mock.method(fsPromises, 'realpath', async (path, options) => {
     if (path === override) {
       startedChecking.resolve()
+      await finishChecking.promise
+    }
+    if (path === originalDetails.path) {
+      startedStatusCheck.resolve()
       await finishChecking.promise
     }
     return resolvePath(path, options)
@@ -382,11 +387,16 @@ test('the owner-selected workspace survives restart with access off and requires
   try {
     const olderSelection = ownerPost('/workspace', { path: override })
     await startedChecking.promise
+    const olderStatus = control(socket, '/workspace', { headers: { authorization: service.controlAuthorization } })
+    await startedStatusCheck.promise
     assert.equal((await ownerPost('/workspace', { path: null })).status, 204)
     finishChecking.resolve()
     const rejected = await olderSelection
     assert.equal(rejected.status, 409)
     assert.deepEqual(JSON.parse(rejected.body), { error: 'CONTROL_REJECTED' })
+    const staleStatus = await olderStatus
+    assert.equal(staleStatus.status, 409)
+    assert.deepEqual(JSON.parse(staleStatus.body), { error: 'CONTROL_REJECTED' })
     assert.deepEqual(await ownerGet('/workspace'), noWorkspace)
   } finally {
     finishChecking.resolve()

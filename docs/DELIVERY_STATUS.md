@@ -521,6 +521,11 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 - 2026-11-28 · partial F01/F03/F05/F23/T06/T10/T17 · `feature/chatlocal-v1`, baseline `ce80888`. The one-command demo uses a synthetic OAuth grant to read a fixture, reject a stale edit after a local change, preview a fresh edit, save the preview as a new file, verify both files, and revoke the grant.
 - The CLI regression first failed because the original demo did a single write and omitted the preview and conflict checks. `npm test` passed 51/51, including approval and denial. `sh scripts/check-loopback-network.sh` passed with off-machine networking denied and its non-loopback control probe rejected. `git diff --check` passed. Environment was Apple M1, macOS 26.5.2, and Node 26.13.1. The demo covers a disposable copy workflow. In-place replacement and live ChatGPT connector checks remain open.
 
+### Discard workspace status superseded by an owner selection
+
+- 2026-11-28 · partial F18/P03 · `feature/chatlocal-v1`, baseline `9c3e633`. The private workspace status route checks whether the owner changed the selection while directory validation was pending. A superseded request returns `409 CONTROL_REJECTED` without a stale path or availability result.
+- The authenticated regression first returned 200 with the old selection after the owner cleared it. The test now checks that both a pending selection and a pending status request return 409, that a fresh status shows no selected workspace, and that the clear survives a restart. `npm test` (51/51) and `git diff --check` passed on Apple M1 (macOS 26.5.2, Node 26.13.1). Native status UI remains pending.
+
 ### G1 preliminary review evidence
 
 Status is open. The following entry points cover synthetic local behavior. Independent preliminary review is pending.

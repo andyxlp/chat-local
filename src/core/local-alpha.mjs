@@ -175,14 +175,20 @@ export async function startLocalAlpha(stateDirectory, { client, workspace: works
     if (request.url === '/status' && request.method === 'GET') return json(response, 200, state)
     if (request.url === '/workspace' && request.method === 'GET') {
       try {
+        const revision = workspaceRevision
         const remembered = store.workspaceSelection()
         const selected = workspace
         const choice = selected ? { path: selected.canonicalPath, id: selected.id } : remembered
+        const available = Boolean(await resolveWorkspace(choice))
+        if (response.destroyed) return
+        if (workspaceRevision !== revision || workspace !== selected) {
+          return json(response, 409, { error: 'CONTROL_REJECTED' })
+        }
         return json(response, 200, {
           path: choice?.path ?? null,
           selected: Boolean(selected),
           remembered: Boolean(choice && choice.id === remembered?.id),
-          available: Boolean(await resolveWorkspace(choice)),
+          available,
         })
       } catch {
         return json(response, 503, { error: 'WORKSPACE_UNAVAILABLE' })
