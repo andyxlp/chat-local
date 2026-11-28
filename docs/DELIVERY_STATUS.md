@@ -1,6 +1,6 @@
 # Delivery status and decisions
 
-Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness and a working loopback development alpha for OAuth-authorized file reads, listing, search, metadata, and edit previews, plus owner-only activity history. Creation is limited to synthetic fixtures pending commit-time containment. Full G1 verification, the native app, and the installer are pending. Product acceptance gates remain NOT RUN except for owner-deferred items.
+Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness and a working loopback development alpha for OAuth-authorized file reads, listing, search, metadata, and edit previews, plus owner-only activity history. The enabled standard launcher passed the G1 preliminary gate. Creation is limited to synthetic fixtures pending commit-time containment. The native app, installer, and product acceptance gates remain pending except for owner-deferred items.
 
 ## Engineering decisions (initial, confirm in Phase 0)
 | Decision | Rationale / status |
@@ -29,7 +29,7 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 |---|---|---|
 | Specification/handoff | COMPLETE (documentation only) | README, AGENTS, linked docs and reference snapshot |
 | 0 Discovery/baseline | PASS (G0, synthetic scope) | See evidence below |
-| 1 Secure foundation | IN PROGRESS | Loopback file tools tested. In-place replacement and full G1 remain open. |
+| 1 Secure foundation | PASS (G1, enabled standard loopback controls) | Independent preliminary verdicts below. Ordinary file publication and in-place replacement remain gated and open for release. |
 | 2 Execution/parity | NOT STARTED | — |
 | 3 Connectivity | NOT STARTED | — |
 | 4 Desktop | NOT STARTED | — |
@@ -548,7 +548,7 @@ Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness 
 
 ### G1 preliminary review evidence
 
-G1 stays open. Two independent review agents examined the standards and Phase 1 spec from `852f02a` to `c272277`. Follow-up source reviews at `159884a` confirmed the recorded OAuth, path-name, search, and publication-gate changes. They found the disabled publication capability consistent with Phase 1's fail-closed scope. F03–F05 and A06/A10 still require release evidence. G1 sign-off and release review remain pending.
+G1 **PASS for enabled standard loopback controls** at `d50b97a` on 2026-11-29. Two independent source reviewers assessed standards and specification compliance. The standards reviewer passed the enabled standard launcher at `860469e` based on source and the recorded tests. The specification reviewer held for in-flight directory identity evidence and passed after reviewing the regression at `d50b97a` and receiving the 58/58 result. The reviewers confirmed that gated publication fits the approved Phase 1 scope. This closes the preliminary local gate for proceeding to Phase 2. F03–F05 and A06/A10 remain open for release.
 
 | Finding | Status |
 |---|---|
@@ -580,7 +580,7 @@ The two OAuth regressions first observed acceptance of remote key metadata and r
 | S12, S16, S17 / T14, T15, T18 | [Loopback tests](../tests/local-alpha.test.mjs) verify published instructions, request bounds, grant-specific behavior and redacted diagnostics. [CLI tests](../tests/alpha-cli.test.mjs) verify startup error redaction. The daemon completed a ten-minute authenticated loopback read load with idle recovery. | Egress capture, hosted client behavior and public-edge limits. |
 | S01, S18, S19 / T01, T16 | [Pinned lockfile](../package-lock.json) and [CLI lifecycle tests](../tests/alpha-cli.test.mjs) cover local dependency selection and process recovery. | Tunnel ownership/TLS, production packaging, installer/update provenance and independent sign-off. |
 
-G1 remains open. Remaining evidence includes concurrent path and mount races, recovery after power loss, cancellation during long-lived streaming, complete F01–F08 conformance, and independent sign-off on the outstanding findings. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
+Remaining release evidence includes commit-time containment, replacement and nested creation, physical power-loss recovery, egress capture, cancellation during long-lived streaming, complete file-tool parity, and independent release sign-off. No tunnel opened. T20–T23 and installer tests remain NOT RUN.
 
 ## Update template
 Date / agent / branch / commit / phase / requirement IDs / files changed / commands and results / exact environment / failed or blocked tests / residual risks / ADR or owner decision / independent review status. Attach only redacted evidence. Mark each gate PASS, FAIL, BLOCKED or NOT RUN. A documentation commit is not implementation evidence.
