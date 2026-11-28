@@ -169,7 +169,7 @@ test('alpha reclaims only recorded staging files when it restarts', async t => {
   }
 })
 
-test('alpha recovers a staged create after the daemon and its helper are killed', { timeout: 10000 }, async t => {
+async function verifyCreateCrashRecovery(t, published) {
   const directory = await mkdtemp('/tmp/chatlocal-write-crash-')
   const workspace = join(directory, 'workspace')
   const state = join(directory, 'state')
@@ -184,7 +184,15 @@ test('alpha recovers a staged create after the daemon and its helper are killed'
     const spawn = childProcess.spawn
     childProcess.spawn = (command, args, options) => {
       const child = spawn(command, args, options)
-      if (args[0] === 'create') {
+      if (args[0] !== 'create') return child
+      if (process.argv[4] === 'published') {
+        const emit = child.emit.bind(child)
+        child.emit = (event, ...values) => {
+          if (event !== 'close' || values[0] !== 0) return emit(event, ...values)
+          process.send({ stage: args[9] })
+          return true
+        }
+      } else {
         const end = child.stdin.end.bind(child.stdin)
         child.stdin.end = (chunk, ...rest) => {
           if (chunk !== 'C') return end(chunk, ...rest)
@@ -201,7 +209,9 @@ test('alpha recovers a staged create after the daemon and its helper are killed'
     })
     process.send({ url: service.mcpUrl.href, control: service.controlAuthorization })
   `
-  const daemon = spawn(process.execPath, ['--input-type=module', '-e', script, state, workspace, JSON.stringify(client)],
+  const daemon = spawn(process.execPath, [
+    '--input-type=module', '-e', script, state, workspace, JSON.stringify(client), published ? 'published' : 'staged',
+  ],
     { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
   const exited = once(daemon, 'exit')
   let killed = false
@@ -240,12 +250,20 @@ test('alpha recovers a staged create after the daemon and its helper are killed'
   const { helper, stage } = await staging
   assert.match(stage, /^\.chatlocal-[a-f0-9]{24}$/)
   const stagedPath = join(state, stage)
-  assert.equal(await readFile(stagedPath, 'utf8'), 'synthetic staged bytes')
+  const destination = join(workspace, 'interrupted.txt')
+  const presentBeforeRestart = published ? destination : stagedPath
+  assert.equal(await readFile(presentBeforeRestart, 'utf8'), 'synthetic staged bytes')
+  const journal = new DatabaseSync(join(state, 'oauth.sqlite'), { readOnly: true })
+  try {
+    assert.ok(journal.prepare('SELECT 1 FROM staged_writes WHERE name = ?').get(stage))
+  } finally {
+    journal.close()
+  }
   killFixture()
   assert.deepEqual(await exited, [null, 'SIGKILL'])
   assert.ok(await writing instanceof Error)
   const deadline = performance.now() + 2000
-  while (true) {
+  while (helper) {
     try {
       process.kill(helper, 0)
     } catch (error) {
@@ -255,7 +273,7 @@ test('alpha recovers a staged create after the daemon and its helper are killed'
     assert.ok(performance.now() < deadline, 'Fixture helper did not exit')
     await delay(20)
   }
-  assert.equal(await readFile(stagedPath, 'utf8'), 'synthetic staged bytes')
+  assert.equal(await readFile(presentBeforeRestart, 'utf8'), 'synthetic staged bytes')
   const recovered = await startLocalAlpha(state, { workspace, client, port: Number(mcpUrl.port) })
   try {
     assert.equal(recovered.mcpUrl.href, url)
@@ -263,24 +281,37 @@ test('alpha recovers a staged create after the daemon and its helper are killed'
     assert.equal(denied.status, 403)
     assert.deepEqual(await denied.json(), { error: 'REMOTE_PAUSED' })
     await assert.rejects(lstat(stagedPath), { code: 'ENOENT' })
-    const destination = join(workspace, 'interrupted.txt')
-    await assert.rejects(lstat(destination), { code: 'ENOENT' })
+    if (published) assert.equal(await readFile(destination, 'utf8'), 'synthetic staged bytes')
+    else await assert.rejects(lstat(destination), { code: 'ENOENT' })
     const changed = await requestControl(join(state, 'control.sock'), recovered.controlAuthorization, '/mode', { mode: 'edit' })
     assert.equal(changed.status, 204)
     const retry = await connectHarness({ url: recovered.mcpUrl, authorization })
     try {
       const result = await retry.client.callTool({
-        name: 'write_file', arguments: { path: 'interrupted.txt', content: 'synthetic staged bytes' },
+        name: 'write_file', arguments: { path: 'interrupted.txt', content: 'requested retry' },
       })
-      assert.equal(result.isError, undefined)
-      assert.equal(await readFile(destination, 'utf8'), 'synthetic staged bytes')
+      if (published) assert.equal(result.structuredContent.code, 'VERSION_CONFLICT')
+      else assert.equal(result.isError, undefined)
+      assert.equal(await readFile(destination, 'utf8'), published ? 'synthetic staged bytes' : 'requested retry')
+      const recoveredJournal = new DatabaseSync(join(state, 'oauth.sqlite'), { readOnly: true })
+      try {
+        assert.equal(recoveredJournal.prepare('SELECT count(*) AS total FROM staged_writes').get().total, 0)
+      } finally {
+        recoveredJournal.close()
+      }
     } finally {
       await retry.client.close()
     }
   } finally {
     await recovered.close()
   }
-})
+}
+
+test('alpha recovers a staged create after the daemon and its helper are killed', { timeout: 10000 },
+  t => verifyCreateCrashRecovery(t, false))
+
+test('alpha retains a published create when the daemon dies before replying', { timeout: 10000 },
+  t => verifyCreateCrashRecovery(t, true))
 
 test('alpha refuses to start with corrupt OAuth state and preserves it for recovery', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-state-recovery-')
