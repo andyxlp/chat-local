@@ -661,6 +661,19 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     .structuredContent.code, 'INVALID_TEXT_ENCODING')
   assert.deepEqual((await call('read_files', { paths: ['notes/binary.dat', 'notes/invalid.dat'] }))
     .structuredContent.files, [{ code: 'INVALID_TEXT_ENCODING' }, { code: 'INVALID_TEXT_ENCODING' }])
+  const largeBatchContent = 'x'.repeat(80 * 1024)
+  await writeFile(join(workspace, 'notes', 'batch-large.txt'), largeBatchContent)
+  await writeFile(join(workspace, 'notes', 'batch-escaped.txt'), '\t'.repeat(28 * 1024))
+  const boundedBatch = (await call('read_files', { paths: [
+    'notes/batch-large.txt', 'notes/batch-escaped.txt', 'notes/invalid.dat', 'sample.txt', 'notes/credentials.txt',
+  ] })).structuredContent
+  assert.equal(boundedBatch.files?.[0].sha256, createHash('sha256').update(largeBatchContent).digest('hex'))
+  assert.ok(boundedBatch.files[0].content === largeBatchContent)
+  assert.deepEqual(boundedBatch.files[1], { code: 'LIMIT_EXCEEDED' })
+  assert.deepEqual(boundedBatch.files[2], { code: 'INVALID_TEXT_ENCODING' })
+  assert.equal(boundedBatch.files[3].content, 'local fixture')
+  assert.deepEqual(boundedBatch.files[4], { code: 'FILE_UNAVAILABLE' })
+  assert.ok(Buffer.byteLength(JSON.stringify(boundedBatch)) <= 128 * 1024)
   assert.deepEqual((await call('search_files', { path: 'notes', query: 'fixture binary' }))
     .structuredContent.entries, [])
   assert.equal((await call('edit_file', {

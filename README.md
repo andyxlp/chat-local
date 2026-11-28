@@ -40,6 +40,8 @@ Reads, listings, metadata, and search accept nested relative paths. Filenames su
 
 Use `get_file_info` with `path: "."` for metadata on the approved workspace root. Metadata includes `created` and `modified` as Unix seconds. For an approved regular file up to 256 KiB, `include_sha256: true` adds a hash of the original bytes, including for binary files. Omit the flag for directories or larger files.
 
+`read_files` returns a result for each requested path in input order. If an item would exceed the batch's 128 KiB structured result budget, that item returns `LIMIT_EXCEEDED` and smaller items can still fit. Use `read_file` with a byte or line range for an individual item that does not fit.
+
 For `list_directory` or `search_files`, pass `next_offset` back as `offset` to continue the same query. A result with `truncated: true` can be incomplete even when `next_offset` is null. Listings paginate the entries collected within the 1,024-entry native scan cap. For search, narrow the path or query to avoid the scan or match limit.
 
 For an edit preview, obtain `sha256` from `read_file` and call `edit_file` with `path`, `expected_sha256`, `old_text`, `new_text`, and `preview: true`. Supply the exact original text, including its line endings. In files that consistently use CRLF, the preview converts bare LF in `new_text` to CRLF. A stale hash returns `VERSION_CONFLICT`. In-place commits return `REPLACEMENT_UNAVAILABLE` when the hash matches. Save preview text under a new root filename using `write_file` to preserve the original. New files default to UTF-8. Pass the preview's `encoding` and `bom` to `write_file` to save the exact preview bytes. UTF-16 writes require a BOM.
