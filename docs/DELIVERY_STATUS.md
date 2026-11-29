@@ -2,6 +2,13 @@
 
 Handoff baseline: 2026-11-26. The loopback alpha supports OAuth-authorized reads, search, and atomic text publication in Edit, with locally approved commands in Run. The preliminary review accepted the prior loopback checkpoint. Native app, hosted connector, installer, and release gates remain pending.
 
+## M2 First Real ChatGPT Connection · blocked at feasibility
+
+- Continued from `a3d73162cbe4bb68dd9e4ed7e6a76dc920679b5b` on `feature/chatlocal-v1`, draft PR #1. [ADR 0005](adr/0005-chatgpt-tunnel-feasibility.md) records the OAuth and transport decision. Secure MCP Tunnel can forward private MCP and discovery, but the documented shim leaves browser authorization at the upstream issuer. ChatLocal's current loopback-only OAuth issuer needs a reachable HTTPS path for hosted use.
+- Tailscale Funnel is the fallback candidate. The official macOS CLI reported 1.104.7, backend `Stopped`, and `No serve config`. Owner action is required to connect this Mac to the intended tailnet, confirm the ChatGPT workspace permits custom server connections, and authorize a public synthetic test before ingress setup. Named Cloudflare was not configured.
+- **Actual tests.** On Apple Silicon with Node 26.13.1, `npm test` passed 86/86 with zero failures or skips against the unchanged runtime. This includes the local synthetic MCP workflow and local authorization, bad resource, revocation, workspace isolation and shutdown coverage. The official OpenAI arm64 runtime archive matched its release digest. HTTPS OAuth, live tunnel readiness, reconnect timing, runtime overhead and actual ChatGPT tool calls are **NOT RUN**. No public endpoint was opened.
+- **Current launch.** Use the [local alpha instructions](../README.md#run-the-local-alpha) or `npm run alpha:demo` with the pinned Node version and locked dependencies. There is no hosted launch configuration at this checkpoint.
+
 ## M1 Practical Local Collaboration · 2026-11-29
 
 - **Baseline.** Continued from `ae7a1d1c1e5ea203ba5b48e607c49ecfd673058f` on `feature/chatlocal-v1` and draft PR #1. Retained MCP server/client 2.4.0 and Node adapter 2.1.2.
