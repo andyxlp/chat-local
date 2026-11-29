@@ -29,6 +29,7 @@ ${description}
 }
 
 export function createIssuer(resource, registration, adapter, workspaceAvailable) {
+  const secure = resource.protocol === 'https:'
   const clients = Array.isArray(registration) ? registration : [registration]
   if (!clients.length || clients.length > 8) throw new Error('Register between one and eight OAuth clients')
   const clientRedirects = new Map()
@@ -115,13 +116,14 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
     interactions: { policy, url: (_ctx, interaction) => '/pair/' + interaction.uid },
     cookies: {
       keys: [randomBytes(32).toString('hex')],
-      short: { secure: false, httpOnly: true, sameSite: 'lax' },
-      long: { secure: false, httpOnly: true, sameSite: 'lax' },
+      short: { secure, httpOnly: true, sameSite: 'lax' },
+      long: { secure, httpOnly: true, sameSite: 'lax' },
     },
     findAccount: (_ctx, id) => id === owner ? { accountId: owner, claims: () => ({ sub: owner }) } : undefined,
   })
   // Koa's default error listener prints exceptions for client disconnects.
   provider.silent = true
+  provider.proxy = secure
   const tokenLifetime = 90 * 86400
   const pending = new Map()
   const authorizationCodes = new WeakSet()
@@ -176,6 +178,7 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
 
   return {
     handle,
+    hasRegistration: grant => Boolean(matchesRegistration(grant, grant.clientId)),
     pendingPairings() {
       const now = Date.now()
       return [...pending.values()].filter(entry => entry.status === 'pending' && entry.expiry > now)

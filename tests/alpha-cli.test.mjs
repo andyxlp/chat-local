@@ -584,3 +584,44 @@ test('daemon benchmark measures bounded authenticated load', { timeout: 10000 },
   assert.ok(report.recovery.heapUsedBytes > 0)
   assert.ok(report.postLoadReadMs > 0)
 })
+
+test('CLI starts the HTTPS profile Off and reports local Funnel configuration separately', async t => {
+  const directory = await mkdtemp('/tmp/chatlocal-funnel-cli-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const state = join(directory, 'state')
+  const workspace = join(directory, 'workspace')
+  const config = join(state, 'client.json')
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(workspace)
+  await writeFile(config, JSON.stringify({
+    client_id: 'fixture', redirect_uris: [fixtureRedirect], token_endpoint_auth_method: 'none',
+  }), { mode: 0o600 })
+  const origin = 'https://chatlocal.fixture.ts.net'
+  const reserved = await startLocalAlpha(state)
+  const port = String(reserved.loopbackUrl.port)
+  await reserved.close()
+  const target = 'http://127.0.0.1:' + port
+  const host = new URL(origin).host + ':443'
+  const configuration = JSON.stringify({ Foreground: { sample: {
+    TCP: { 443: { HTTPS: true } },
+    AllowFunnel: { [host]: true },
+    Web: { [host]: { Handlers: { '/': { Proxy: target } } } },
+  } } })
+  await writeFile(join(directory, 'tailscale'), `#!/bin/sh
+case "$*" in
+  'status --json --peers=false') printf '%s\\n' '{"BackendState":"Running"}' ;;
+  'funnel status --json') printf '%s\\n' '${configuration}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 })
+  const invocation = run(process.execPath, [entry, state, workspace, config, port, origin], {
+    env: { ...process.env, PATH: directory + ':' + process.env.PATH }, timeout: 5000,
+  })
+  invocation.child.stdin.end('status\ntunnel-status\nquit\n')
+  const lines = (await invocation).stdout.trim().split('\n')
+  assert.equal(lines[0], 'Canonical MCP URL: ' + origin + '/mcp')
+  assert.equal(JSON.parse(lines[2]).remoteEnabled, false)
+  assert.deepEqual(JSON.parse(lines[3]), {
+    backend: 'running', configuration: 'configured', publicReachability: 'unverified',
+  })
+})

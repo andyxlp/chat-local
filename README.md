@@ -4,7 +4,7 @@
 
 ChatLocal is a planned lightweight, independently maintained macOS bridge that lets approved cloud AI clients use your local workspace through MCP: read, edit, search, create files, run local commands when authorized, and manage jobs.
 
-**Status: loopback-only development alpha.** Authenticated MCP supports bounded UTF-8 and BOM-marked UTF-16 reads, metadata, listings, search, batch reads, and hash-checked edit previews. File creation is exercised only by the disposable demo and automated fixtures pending commit-time containment review. In-place replacement, the native app, and live connector validation are pending. Do not run the original Easy MCP reference code or deploy it publicly. Its known OAuth authorization flaw remains in that historical snapshot.
+**Status: development alpha.** Authenticated MCP supports bounded text reads, listings, search, and hash-checked edits in an approved workspace. The Tailscale Funnel configuration has local HTTP test coverage. Live ChatGPT validation and the native app are pending. The original Easy MCP reference contains a known OAuth authorization flaw and is preserved for historical inspection only.
 
 ## Start here (Codex or any implementation agent)
 
@@ -43,6 +43,26 @@ Use `workspace ABSOLUTE_PATH` to select and remember a folder. Selection pauses 
 Enable Review or Edit and approve a grant scoped to the selected folder. Open the pairing request in a browser. Use `pairings` locally to verify its request ID, registered client, redirect origin, scope, and expiry. Use `approve REQUEST CODE` or `deny REQUEST CODE` with the matching code, then continue in the browser. Use `diagnostics` to preview a shareable local report. `activity` shows local client IDs, operation names, outcomes, and timestamps. It keeps up to 1,000 events for seven days. `clear-activity` clears that history. Run `npm test` for a synthetic flow that needs no real account or redirect server.
 
 On startup, older alpha grants missing the original client ID or exact callback digest are revoked with their token families. Those clients need a new local approval. Grants with a complete binding remain stored. OAuth clients can revoke their own access or refresh tokens through the endpoint advertised in issuer metadata. Revocation closes the corresponding grant family and cancels its in-flight MCP work. Pair again to restore access.
+
+### Prepare the Funnel connection locally
+
+Use a fresh private state directory and a disposable workspace. Supply the canonical HTTPS origin without a trailing slash or path. For example, the local launch command has this form:
+
+```sh
+npm run alpha -- STATE_DIR WORKSPACE STATE_DIR/client.json 47382 https://machine.example.ts.net
+```
+
+The daemon starts Off and listens on `127.0.0.1:47382`. Its canonical MCP resource is the configured origin plus `/mcp`. The origin is pinned in the state database. Keep the same origin, local port, client registration, workspace, and database when restarting. The private console uses a separate Unix socket.
+
+For the hosted trial, use ChatGPT's OAuth authentication setting with a preregistered client. Copy the exact redirect URI from the ChatGPT connection's management page into the local registration. OpenAI documents `https://chatgpt.com/connector_platform_oauth_redirect` for eligible issuers. Enter any client secret directly in ChatGPT and keep its local copy only in the owner-private registration file. [ChatGPT OAuth and callbacks](https://developers.openai.com/plugins/build/auth) · [Custom MCP setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+
+`status` reports daemon readiness, local authorization, and the latest tool outcome since start. `tunnel-status` checks the local Tailscale backend and whether Funnel has the exact HTTPS origin and root proxy target. Public reachability needs a separate check from outside the tailnet. ChatGPT validation needs an actual call through the existing connector and a matching local activity entry.
+
+Public activation requires the pre-exposure security review and explicit owner approval of the actual URL, disposable folder, Review permissions, and stop procedure. The controlled test uses a foreground Funnel on port 443 targeting only `http://127.0.0.1:47382`. At the end, enter `mode off` in ChatLocal, press Ctrl-C in the foreground Funnel terminal, then use `tailscale funnel status` to verify the test route is gone. If the specific mapping remains, turn it off with `tailscale funnel --https=443 --set-path=/ http://127.0.0.1:47382 off`. Enter `quit` in ChatLocal to close the daemon and its control socket. [Funnel CLI and shutdown](https://tailscale.com/docs/reference/tailscale-cli/funnel)
+
+The initial Review grant has a read-only capability ceiling. For the write and command trials, use the same connector and explicitly authorize a new Edit grant through its OAuth flow. Use the existing timed Run and exact local command approval. Keep jobs and public fetch off. If the existing connector cannot reauthorize, record the failure with that connector intact.
+
+### Local operation details
 
 To run a foreground command in the disposable local alpha workspace, use `grants` and then `mode run GRANT` for a locally approved Edit grant. The window lasts up to 15 minutes. An eligible client can call `request_approval` with `tool: "execute_command"`, the command, and an optional `timeout_ms`. Use `command-approvals` to inspect the command, working directory, and timeout. Use `command-approve REQUEST` or `command-deny REQUEST` to decide locally. After `approval_status` shows approval, call `execute_command` with the same command and timeout and the request ID as `approval_id`. Each approval is usable once. The tool runs with your macOS account permissions and can access files outside the workspace and the network. Switching modes or revoking the grant clears approvals and cancels tracked foreground work. Completed effects can persist, and detached processes can survive.
 

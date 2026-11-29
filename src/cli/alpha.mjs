@@ -1,14 +1,16 @@
+import { execFile } from 'node:child_process'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { promisify } from 'node:util'
 import { requestControl } from './control.mjs'
 import { OAuthStateUnavailable } from '../core/auth/store.mjs'
 import { startLocalAlpha } from '../core/local-alpha.mjs'
 
-const usage = 'Usage: npm run alpha -- STATE_DIR WORKSPACE|--remembered-workspace CLIENT_JSON [PORT]'
+const usage = 'Usage: npm run alpha -- STATE_DIR WORKSPACE|--remembered-workspace CLIENT_JSON [PORT [HTTPS_ORIGIN]]'
 const maxRegistrationBytes = 8192
-const [state, workspace, clientPath, portArg = '47382', extra] = process.argv.slice(2)
+const [state, workspace, clientPath, portArg = '47382', publicOrigin, extra] = process.argv.slice(2)
 if (!state || !workspace || !clientPath || !/^\d{1,5}$/.test(portArg) ||
     Number(portArg) < 1024 || Number(portArg) > 65535 || extra) {
   console.error(usage)
@@ -52,20 +54,23 @@ try {
   const stateDirectory = await realpath(state)
   service = await startLocalAlpha(stateDirectory, {
     workspace: workspace === '--remembered-workspace' ? undefined : workspace,
-    client: await readClient(stateDirectory), port: Number(portArg),
+    client: await readClient(stateDirectory), port: Number(portArg), publicOrigin,
   })
 } catch (error) {
   if (error.code === 'EADDRINUSE') {
     console.error('ChatLocal startup failed. The loopback port or control socket is in use.')
   } else if (error instanceof OAuthStateUnavailable) {
     console.error('ChatLocal startup failed. The OAuth state database could not be opened or verified. Preserve the state directory and follow OAuth state recovery in the README.')
+  } else if (publicOrigin) {
+    console.error('ChatLocal startup failed. Check the canonical HTTPS origin, local client registration and state directory.')
   } else {
     console.error('ChatLocal startup failed. Check the local client registration and directories.')
   }
   process.exit(1)
 }
 const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
-const commands = 'Commands: status, pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, mode run GRANT, command-approvals, command-approve REQUEST, command-deny REQUEST, jobs, jobs-on, jobs-off, job-stop JOB, fetch-on GRANT, fetch-off, workspace [ABSOLUTE_PATH|--clear], approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
+const commands = 'Commands: status, ' + (publicOrigin ? 'tunnel-status, ' : '') +
+  'pairings, grants, diagnostics, activity, clear-activity, mode off|review|edit, mode run GRANT, command-approvals, command-approve REQUEST, command-deny REQUEST, jobs, jobs-on, jobs-off, job-stop JOB, fetch-on GRANT, fetch-off, workspace [ABSOLUTE_PATH|--clear], approve REQUEST CODE, deny REQUEST CODE, revoke GRANT, quit'
 let stopping = false
 function stop(exitCode) {
   if (stopping) return
@@ -86,7 +91,30 @@ async function control(path, payload) {
   return result.body || 'OK'
 }
 
-console.log(`Loopback MCP URL: ${service.mcpUrl.href}`)
+const run = promisify(execFile)
+async function funnelStatus() {
+  const status = { backend: 'unavailable', configuration: 'unknown', publicReachability: 'unverified' }
+  const options = { timeout: 1500, maxBuffer: 256 * 1024 }
+  try {
+    const { stdout } = await run('tailscale', ['status', '--json', '--peers=false'], options)
+    const backend = JSON.parse(stdout).BackendState
+    if (typeof backend !== 'string') return status
+    status.backend = backend === 'Running' ? 'running' : 'not-running'
+    const config = JSON.parse((await run('tailscale', ['funnel', 'status', '--json'], options)).stdout)
+    const { hostname, port } = service.mcpUrl
+    const httpsPort = port || '443'
+    const authority = hostname + ':' + httpsPort
+    const configured = [config, ...Object.values(config?.Foreground ?? {})].some(entry =>
+      entry?.TCP?.[httpsPort]?.HTTPS === true && entry?.AllowFunnel?.[authority] === true &&
+      entry?.Web?.[authority]?.Handlers?.['/']?.Proxy === service.loopbackUrl.origin)
+    status.configuration = configured ? 'configured' : 'absent'
+  } catch {
+    // Tailscale is optional for local preparation. Keep unreadable status unknown.
+  }
+  return status
+}
+
+console.log(`${publicOrigin ? 'Canonical' : 'Loopback'} MCP URL: ${service.mcpUrl.href}`)
 console.log(commands)
 try {
   for await (const line of input) {
@@ -95,6 +123,7 @@ try {
     if (command === 'quit') break
     try {
       if (['status', 'pairings', 'grants', 'activity', 'jobs'].includes(command)) console.log(await control('/' + command))
+      else if (command === 'tunnel-status' && publicOrigin) console.log(JSON.stringify(await funnelStatus()))
       else if (command === 'diagnostics') {
         const preview = JSON.parse(await control('/diagnostics'))
         console.log(JSON.stringify(preview, null, 2))

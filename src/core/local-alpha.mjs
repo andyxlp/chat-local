@@ -62,7 +62,13 @@ export function startSyntheticLocalAlpha(stateDirectory, options) {
   return startAlpha(stateDirectory, options, true)
 }
 
-async function startAlpha(statePath, { client, workspace: workspacePath, port = 0 } = {}, synthetic) {
+async function startAlpha(statePath, { client, workspace: workspacePath, port = 0, publicOrigin } = {}, synthetic) {
+  if (publicOrigin !== undefined) {
+    const origin = new URL(publicOrigin)
+    if (origin.protocol !== 'https:' || origin.origin !== publicOrigin || !client) {
+      throw new Error('Funnel requires a canonical HTTPS origin and a local OAuth registration')
+    }
+  }
   const directory = await lstat(statePath, { bigint: true })
   if (!directory.isDirectory() || directory.uid !== BigInt(process.getuid()) || (directory.mode & 0o777n) !== 0o700n) {
     throw new Error('State directory must be owned by the current user with mode 0700')
@@ -206,6 +212,24 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   let issuer
   let store
   let resource
+  let lastToolCall = null
+  const toolActivity = {
+    record(operation, outcome, clientId) {
+      lastToolCall = { operation, outcome, time: Date.now() }
+      store.activity.record(operation, outcome, clientId)
+    },
+  }
+  const connectionStatus = () => ({
+    daemon: 'ready',
+    endpoint: resource.href,
+    tunnel: { provider: 'tailscale-funnel', publicReachability: 'unverified' },
+    authorization: {
+      activeGrants: store.listGrants().filter(grant => grant.workspaceId === state.workspaceId &&
+        issuer.hasRegistration(grant)).length,
+      pendingPairings: issuer.pendingPairings().length,
+    },
+    clientActivity: lastToolCall,
+  })
   let authorizationWindowEnds = 0
   let authorizationStarts = 0
   let activeTokenRequests = 0
@@ -230,6 +254,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
     }
     if (request.url === '/status' && request.method === 'GET') {
       return json(response, 200, { ...state, filePublicationEnabled: filePublicationEnabled(), publicFetchEnabled: Boolean(fetchPermission),
+        ...(publicOrigin && { connection: connectionStatus() }),
         ...(runTimeRemaining() > 0 && { runExpiresAt: runWindow.expiresAt, jobsEnabled: runWindow.jobsEnabled }) })
     }
     if (request.url === '/workspace' && request.method === 'GET') {
@@ -441,7 +466,24 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
     return json(response, 404, { error: 'NOT_FOUND' })
   }))
   const mcp = createServer(limits, trackedHandler(async (request, response) => {
-    if (!resource || request.headers.host !== resource.host) return json(response, 403, { error: 'HOST_DENIED' })
+    const headers = request.headers
+    if (!resource || headers.host !== resource.host || request.headersDistinct.host?.length !== 1) {
+      return json(response, 403, { error: 'HOST_DENIED' })
+    }
+    if (!request.url.startsWith('/') || request.url.startsWith('//')) {
+      return json(response, 400, { error: 'INVALID_REQUEST' })
+    }
+    if (publicOrigin) {
+      if (headers.origin !== undefined && headers.origin !== publicOrigin) {
+        return json(response, 403, { error: 'ORIGIN_DENIED' })
+      }
+      // Funnel preserves Host and terminates HTTPS before the loopback hop.
+      // Supply only our configured scheme to the provider's Koa proxy mode.
+      for (const name of Object.keys(headers)) {
+        if (name === 'forwarded' || name.startsWith('x-forwarded-')) delete headers[name]
+      }
+      headers['x-forwarded-proto'] = 'https'
+    }
     const path = request.url.split('?')[0]
     let failure = 'AUTH_UNAVAILABLE'
     try {
@@ -494,7 +536,8 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
       if (response.destroyed) return
       if (!grant) {
         const discovery = issuer ? ` resource_metadata="${resource.origin}/.well-known/oauth-protected-resource/mcp"` : ''
-        response.setHeader('WWW-Authenticate', 'Bearer' + discovery)
+        const scope = publicOrigin ? ', scope="workspace"' : ''
+        response.setHeader('WWW-Authenticate', 'Bearer' + discovery + scope)
         return json(response, 401, { error: 'AUTH_REQUIRED' })
       }
       const denial = workspaceDenial({
@@ -564,8 +607,8 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
           fetchRunning = false
         }
       }
-      return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation,
-        { publicationEnabled, commands, fetchEnabled, fetchUrl })(request, response)
+      return await workspaceHandler(selected, grant, state, signal, toolActivity, trackOperation,
+        { publicationEnabled, commands, fetchEnabled, fetchUrl, tunneled: Boolean(publicOrigin) })(request, response)
     } catch {
       if (response.headersSent || response.destroyed) return response.destroy()
       return json(response, 500, { error: failure })
@@ -578,6 +621,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   const socketPath = join(stateDirectory, 'control.sock')
   if (Buffer.byteLength(socketPath) >= 104) throw new Error('Control socket path exceeds macOS limit')
   const releaseControl = await acquireControlLease(stateDirectory, socketPath)
+  let loopbackUrl
   try {
     store = openOAuthStore(join(stateDirectory, 'oauth.sqlite'), cancelGrant)
     await recoverStagedWrites(stateArgs, store.stagingJournal)
@@ -587,8 +631,10 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
     await listen(control, { path: socketPath })
     await chmod(socketPath, 0o600)
     await listen(mcp, { port, host: '127.0.0.1' })
-    resource = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`)
+    loopbackUrl = new URL(`http://127.0.0.1:${mcp.address().port}/mcp`)
+    resource = publicOrigin ? new URL('/mcp', publicOrigin) : loopbackUrl
     if (client) issuer = createIssuer(resource, client, store.Adapter, workspaceAvailable)
+    store.bindPublicOrigin(publicOrigin)
   } catch (error) {
     try {
       stopping = true
@@ -604,7 +650,8 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   return {
     controlAuthorization,
     controlSocketPath: socketPath,
-    mcpUrl: resource,
+    mcpUrl: new URL(resource),
+    loopbackUrl: new URL(loopbackUrl),
     close() {
       closing ??= (async () => {
         stopping = true

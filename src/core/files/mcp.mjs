@@ -165,7 +165,7 @@ async function write(workspace, args, signal, expiresAt, prepared) {
 }
 
 export function workspaceHandler(workspace, grant, state, accessSignal, activity, trackOperation,
-  { publicationEnabled, commands, fetchEnabled, fetchUrl }) {
+  { publicationEnabled, commands, fetchEnabled, fetchUrl, tunneled }) {
   return toNodeHandler(createMcpHandler(() => {
     const server = new McpServer({ name: 'ChatLocal', version: '0.0.0' }, { instructions })
     const register = (name, options, capability, operation, timeoutMs = 8000) => server.registerTool(name, options, (args, extra) => trackOperation(async () => {
@@ -219,6 +219,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       const run = commands.binding()
       return result({
         listener: 'loopback',
+        ...(tunneled && { publicTransport: 'tailscale-funnel' }),
         mode: state.mode,
         workspaceId: workspace.id,
         accessExpiresAt: grant.expiresAt,

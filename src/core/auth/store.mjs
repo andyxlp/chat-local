@@ -72,6 +72,9 @@ function initializeStore(db, onGrantRevoked) {
       slot INTEGER PRIMARY KEY CHECK (slot = 1), path TEXT NOT NULL, workspace_id TEXT NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS staged_writes (name TEXT PRIMARY KEY, inode TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS public_origin (
+      slot INTEGER PRIMARY KEY CHECK (slot = 1), origin TEXT NOT NULL
+    ) STRICT;
   `)
   if (db.prepare('PRAGMA synchronous').get()?.synchronous !== 3 ||
       db.prepare('PRAGMA fullfsync').get()?.fullfsync !== 1) {
@@ -190,6 +193,15 @@ function initializeStore(db, onGrantRevoked) {
 
   return {
     Adapter,
+    bindPublicOrigin(origin) {
+      const saved = db.prepare('SELECT origin FROM public_origin WHERE slot = 1').get()
+      if (saved) {
+        if (origin !== saved.origin) throw new Error('The state directory is pinned to a different HTTPS origin')
+      } else if (origin) {
+        if (listBindings.get(now())) throw new Error('Use a separate state directory for the HTTPS origin')
+        db.prepare('INSERT INTO public_origin (slot, origin) VALUES (1, ?)').run(origin)
+      }
+    },
     stagingJournal: {
       add(name, inode) {
         if (markStage.run(name, inode).changes !== 1) throw new Error('Staging recovery journal is full')
