@@ -203,6 +203,36 @@ test('Funnel keeps the state directory bound to its original HTTPS origin', asyn
   assert.equal((await fixture.start()).mcpUrl.href, publicOrigin + '/mcp')
 })
 
+test('Funnel pairing form preserves same-origin submission and blocks untrusted origins', async t => {
+  const { owner, send } = await startFixture(t)
+  const browser = oauthBrowser(send)
+  assert.equal((await owner('/mode', { mode: 'review' })).status, 204)
+  const pending = await beginPairing(browser)
+  const headers = { accept: 'text/html', cookie: [...browser.cookies.values()].join('; ') }
+  const page = await send(pending.path, { headers })
+  assert.equal(page.status, 200)
+  assert.match(await page.text(), /<form method="post">/)
+  assert.match(page.headers.get('content-security-policy'), /form-action 'self'/)
+  // The Fetch Standard serializes the Origin as null for a form POST with no-referrer.
+  assert.equal(page.headers.get('referrer-policy'), 'same-origin')
+
+  const waiting = await send(pending.path, { method: 'POST', headers: { ...headers, origin: publicOrigin } })
+  assert.equal(waiting.status, 409)
+  assert.equal(waiting.headers.get('referrer-policy'), 'same-origin')
+
+  assert.equal((await owner('/approve', pending.pairing)).status, 204)
+  for (const origin of [undefined, 'null', 'https://other.fixture.ts.net']) {
+    const denied = await send(pending.path, { method: 'POST', headers: { ...headers, ...(origin && { origin }) } })
+    assert.equal(denied.status, 403)
+    assert.equal((await denied.json()).error, 'ORIGIN_DENIED')
+    assert.equal(denied.headers.get('location'), null)
+  }
+  const allowed = await send(pending.path, { method: 'POST', headers: { ...headers, origin: publicOrigin } })
+  const resume = redirect(allowed)
+  assert.equal(new URL(resume).origin, publicOrigin)
+  assert.ok(new URL(redirect(await browser.browse(resume))).searchParams.has('code'))
+})
+
 async function connectFixture({ service, send }, token) {
   const client = new Client({ name: 'Synthetic Funnel client', version: '1.0.0' }, {
     versionNegotiation: { mode: 'legacy' },

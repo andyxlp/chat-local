@@ -19,7 +19,8 @@ function renderPairing(response, pairing, status = 200) {
   return response.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-    'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+    // Keep the same-origin form POST's Origin while withholding cross-origin referrers.
+    'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin',
     'X-Content-Type-Options': 'nosniff',
   }).end(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Pair ChatLocal</title>
 <h1>${heading}</h1><p>Confirm you started this request for ${escape(context.redirectOrigin)}.</p>

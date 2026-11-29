@@ -1103,7 +1103,7 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal(premature.status, 409)
   assert.match(premature.headers.get('content-type'), /^text\/html/)
   assert.equal(premature.headers.get('cache-control'), 'no-store')
-  assert.equal(premature.headers.get('referrer-policy'), 'no-referrer')
+  assert.equal(premature.headers.get('referrer-policy'), 'same-origin')
   assert.match(premature.headers.get('content-security-policy'), /frame-ancestors 'none'.*form-action 'self'/)
   const waitingPage = await premature.text()
   assert.match(waitingPage, /Waiting for local approval/)
