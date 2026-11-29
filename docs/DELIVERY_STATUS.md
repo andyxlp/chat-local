@@ -2,12 +2,13 @@
 
 Handoff baseline: 2026-11-26. The loopback alpha supports OAuth-authorized reads, search, and atomic text publication in Edit, with locally approved commands in Run. The preliminary review accepted the prior loopback checkpoint. Native app, hosted connector, installer, and release gates remain pending.
 
-## M2 First Real ChatGPT Connection · blocked at feasibility
+## M2 First Real ChatGPT Connection · local preparation PASS, live validation BLOCKED
 
-- Continued from `a3d73162cbe4bb68dd9e4ed7e6a76dc920679b5b` on `feature/chatlocal-v1`, draft PR #1. [ADR 0005](adr/0005-chatgpt-tunnel-feasibility.md) records the OAuth and transport decision. Secure MCP Tunnel can forward private MCP and discovery, but the documented shim leaves browser authorization at the upstream issuer. ChatLocal's current loopback-only OAuth issuer needs a reachable HTTPS path for hosted use.
-- Tailscale Funnel is the fallback candidate. The official macOS CLI reported 1.104.7, backend `Stopped`, and `No serve config`. Owner action is required to connect this Mac to the intended tailnet, confirm the ChatGPT workspace permits custom server connections, and authorize a public synthetic test before ingress setup. Named Cloudflare was not configured.
-- **Actual tests.** On Apple Silicon with Node 26.13.1, `npm test` passed 86/86 with zero failures or skips against the unchanged runtime. This includes the local synthetic MCP workflow and local authorization, bad resource, revocation, workspace isolation and shutdown coverage. The official OpenAI arm64 runtime archive matched its release digest. HTTPS OAuth, live tunnel readiness, reconnect timing, runtime overhead and actual ChatGPT tool calls are **NOT RUN**. No public endpoint was opened.
-- **Current launch.** Use the [local alpha instructions](../README.md#run-the-local-alpha) or `npm run alpha:demo` with the pinned Node version and locked dependencies. There is no hosted launch configuration at this checkpoint.
+- Continued from `8b35b956afde736b6595537f41b06a17d255f74a` on `feature/chatlocal-v1`, draft PR #1. Tested implementation `d56c0cb05d4113fc0427749d491d7c5d83c88a3d`. Tailscale Funnel is the selected transport. The pinned SDK, OAuth library and filesystem architecture carry forward. [ADR 0005](adr/0005-chatgpt-tunnel-feasibility.md) · [Controlled launch and stop procedure](../README.md#prepare-the-funnel-connection-locally)
+- **PASS · local automated evidence.** On Apple M1 arm64, macOS 26.5.2 build 25F84 with Node 26.13.1, `npm test` passed 92/92 with zero failures, skips or cancellations. Adapted HTTP coverage includes canonical HTTPS discovery, secure cookies, exact callback and confidential-client validation, wrong resource/token, missing local approval, Host/Origin and forwarding rules, private-route denial, Review reads and denials, Edit publication, exact one-use Run approval with jobs disabled, pause/resume, same-origin and same-port restart with persisted grant, refresh rotation, revocation and shutdown. The CLI tested separate daemon, authorization, activity and mocked Funnel configuration status. Local portions of T02–T07, T10–T11 and T18–T19; S02–S07 and S18. Vendor TLS and public reachability remain outside that evidence.
+- **PASS · local network isolation.** `sh scripts/check-loopback-network.sh` initially exited 71 because the outer tooling sandbox denied nested `sandbox-exec`. The same command passed under the script's own macOS network sandbox. Its off-machine control probe was denied and the disposable local demo completed. `git diff --check` passed.
+- **BLOCKED · device prerequisite.** The installed Tailscale CLI's `status --json --peers=false` reported `Stopped` and no MagicDNS name. `funnel status --json` returned `{}`. The first owner action is to sign in on this Mac to the intended tailnet. The exact endpoint, disposable folder, permissions and stop procedure will be presented for explicit approval before exposure, after the pre-exposure review.
+- **NOT RUN · hosted observations.** Public ingress stayed off. External HTTPS and reachability, actual ChatGPT discovery, OAuth/local consent, tools, permission transitions, same-connector restart and refresh, live revocation and public shutdown (T20/T23) remain untested. Workspace eligibility remains unverified. T21–T22 soaks are outside this checkpoint. There were no hosted pass or fail results to record.
 
 ## M1 Practical Local Collaboration · 2026-11-29
 
@@ -69,7 +70,7 @@ Type `approve` for the synthetic demo. For the advanced loopback launcher, run `
 | 0 Discovery/baseline | PASS (G0, synthetic scope) | See evidence below |
 | 1 Secure foundation | PASS (preliminary G1 for the earlier loopback controls) | M1 enables ordinary publication and replacement for eligible local workspaces under ADR 0004. Release review is pending. |
 | 2 Execution/parity | M1 implemented, remaining parity open | Owner-approved commands and jobs, separately enabled public fetch, and effective permissions over loopback. Git inspection endpoints deferred. |
-| 3 Connectivity | NOT STARTED | — |
+| 3 Connectivity | M2 local preparation PASS, live trial BLOCKED | See M2 evidence above |
 | 4 Desktop | NOT STARTED | — |
 | 5 Interop/enhancements | NOT STARTED | — |
 | 6 Validation/release | NOT STARTED | — |
