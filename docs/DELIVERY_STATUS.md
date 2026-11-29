@@ -1,8 +1,20 @@
 # Delivery status and decisions
 
-Handoff baseline: 2026-11-26. Current delivery includes a synthetic MCP harness and a working loopback development alpha for OAuth-authorized file reads, listing, search, metadata, and edit previews, plus owner-only activity history. The enabled standard launcher passed the G1 preliminary gate. Creation is limited to synthetic fixtures pending commit-time containment. The native app, installer, and product acceptance gates remain pending except for owner-deferred items.
+Handoff baseline: 2026-11-26. The loopback alpha supports OAuth-authorized reads, search, and atomic text publication in Edit, with locally approved commands in Run. The preliminary review accepted the prior loopback checkpoint. Native app, hosted connector, installer, and release gates remain pending.
+
+## M1 Practical Local Collaboration · 2026-11-29
+
+- **Baseline.** Continued from `ae7a1d1c1e5ea203ba5b48e607c49ecfd673058f` on `feature/chatlocal-v1` and draft PR #1. Retained MCP server/client 2.4.0 and Node adapter 2.1.2.
+- **F03–F05, S06/S08–S10, T08/T09/T17/T22.** The standard launcher creates root and nested files in existing directories, replaces eligible files using expected hashes, and commits exact unique edits. Batch writes retain per-file outcomes. Tests cover concurrent same-hash edits, an intervening local write, a moved parent, protected paths, UTF-16BE BOM and CRLF preservation, cancellation, and recovery. Vietnamese NFC/NFD filenames with spaces, parentheses, commas, apostrophes, ampersands, plus signs and brackets were exercised through publication, reads or search.
+- **F27.** `get_security_status` reports effective permissions, opaque workspace ID, access and Run expiration, required local approvals, and risks. Integration coverage checks Edit, Review and Run, with only the bound grant eligible for commands and opted-in jobs.
+- **Actual checks.** On Apple M1 arm64, local APFS, macOS 26.5.2 (25F84), and Node 26.13.1, final `npm test` passed 86/86 with zero failures or skips. An interim run failed a search assertion that expected pre-edit text after a committed UTF-16 edit. The fixture now verifies both old and new search results. `printf 'approve\\n' | npm run alpha:demo` exited 0 after local OAuth consent, read, stale conflict, preview, nested create, edit, search, exact command approval and execution, rejection of approval reuse, and revocation. `git diff --check` passed.
+- **S08/S10 assumption change.** [ADR 0004](adr/0004-practical-workspace-writes.md) defines the local-writer race, same-volume staging and metadata limits. ChatLocal serializes its writes and revalidates identity and hashes at commit. An uncoordinated local process can still race the last check. Re-read the hash after an uncertain result. Public exposure remains disabled.
+- **F14/F15 deferred.** The isolated Git index and loose-object readers remain tested. A safe Git status and diff still need a containment-checked repository metadata reader, bounded HEAD/index and object resolution (including standard packed repositories), and protected-path filtering of results. Using subprocess Git against arbitrary workspace configuration could introduce indirect execution. No Git MCP endpoint is exposed.
+- **Remaining validation.** Power-loss durability, filesystems beyond the tested local macOS volume, hosted ChatGPT, a stable HTTPS tunnel, desktop app and installer, and final release review remain open. M1 covers the local milestone only.
 
 ## Engineering checkpoint · 2026-11-29
+
+Historical results for the earlier checkpoint at `ae7a1d1`. The M1 entry above supersedes its file publication status.
 
 - **Working tree and ancestry.** The `ChatLocal` checkout on `feature/chatlocal-v1` was clean at `b583fa7ce88d9779e51f5d68972dc35d1585745a`. Local and GitHub `main` were both `852f02ab26c7653bb72281938fa912ed7db7e14e`. `git merge-base --is-ancestor 852f02ab HEAD` exited 0 and `git merge-base HEAD main` returned the handoff commit. The checkpoint adds SDK evidence, session assertions, and this status. Runtime code and dependency pins match the audited tree.
 - **Working functionality.** The standard development launcher starts off. The owner uses a private Unix socket to choose a workspace, consent, scope or revoke access, and view activity. OAuth supports registered clients, exact redirects, S256 PKCE, and persisted refresh rotation and revocation. The loopback listener serves bounded workspace reads, directory listing, search, metadata and hash-checked edit previews. Timed Run mode supports individually approved foreground commands and opt-in background jobs with scoped monitoring and cancellation. Public HTTPS fetch is separately opt-in and was exercised with synthetic TLS. Git index and loose-object readers pass isolated format tests.
@@ -48,8 +60,8 @@ Type `approve` for the synthetic demo. For the advanced loopback launcher, run `
 |---|---|---|
 | Specification/handoff | COMPLETE (documentation only) | README, AGENTS, linked docs and reference snapshot |
 | 0 Discovery/baseline | PASS (G0, synthetic scope) | See evidence below |
-| 1 Secure foundation | PASS (G1, enabled standard loopback controls) | Independent preliminary verdicts below. Ordinary file publication and in-place replacement remain gated and open for release. |
-| 2 Execution/parity | IN PROGRESS | Owner-approved commands and jobs, and separately enabled public fetch over loopback. Git format readers implemented. Git inspection endpoints pending. |
+| 1 Secure foundation | PASS (preliminary G1 for the earlier loopback controls) | M1 enables ordinary publication and replacement for eligible local workspaces under ADR 0004. Release review is pending. |
+| 2 Execution/parity | M1 implemented, remaining parity open | Owner-approved commands and jobs, separately enabled public fetch, and effective permissions over loopback. Git inspection endpoints deferred. |
 | 3 Connectivity | NOT STARTED | — |
 | 4 Desktop | NOT STARTED | — |
 | 5 Interop/enhancements | NOT STARTED | — |

@@ -9,7 +9,8 @@ const limit = 256 * 1024
 const unconfirmedPublication = 5
 const helper = fileURLToPath(new URL('../../../build/workspace-file', import.meta.url))
 const runHelper = promisify(execFile)
-const unsupportedNameCharacter = /[^\p{L}\p{M}\p{N}_. ()-]/u
+const unsupportedNameCharacter = /[^\p{L}\p{M}\p{N}\p{P} +&=%~$]/u
+const forbiddenNameCharacter = /[\\/:]/u
 const secretName = /^(?:id_(?:rsa|dsa|ed25519|ecdsa)(?:\.|$)|authorized_keys$)|(?:password|secret|credential|token|keychain)|\.(?:env|pem|key|p12|pfx|kdbx)$/i
 const browserStoreNames = new Set([
   'cookies', 'extension cookies', 'local state', 'login data', 'login data for account', 'web data',
@@ -55,7 +56,8 @@ function protectedName(name) {
 }
 
 function visibleName(name) {
-  if (unsupportedNameCharacter.test(name) || !name.trim() || Buffer.byteLength(name) > 128 ||
+  if (unsupportedNameCharacter.test(name) || forbiddenNameCharacter.test(name.normalize('NFKC')) ||
+      !name.trim() || Buffer.byteLength(name) > 128 ||
       /\p{Default_Ignorable_Code_Point}/u.test(name)) return false
   return !protectedName(name)
 }
@@ -90,26 +92,27 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
   const rootArgs = [root, String(identity.dev), String(identity.ino)]
   const stateArgs = pinnedState ?? await assertPrivateState(state, await stat(state, { bigint: true }))
   const args = [...rootArgs, ...stateArgs]
-  const run = (action, name, content, signal, commitExpiresAt) => {
+  const run = (action, name, content, signal, commitExpiresAt, expectedHash) => {
     const rootRequest = (action === 'list' && name === '') || (action === 'info' && name === '.')
-    if (!rootRequest && (!isWorkspaceRelativePath(name) || (action === 'create' && name.includes('/')))) {
+    if (!rootRequest && !isWorkspaceRelativePath(name)) {
       throw new Error('File unavailable')
     }
     const input = Buffer.from(content)
     if (input.length > limit) throw new Error('File too large')
     signal?.throwIfAborted()
-    const creating = action === 'create'
-    const stagingName = creating ? '.chatlocal-' + randomBytes(12).toString('hex') : undefined
+    const writing = action === 'create' || action === 'replace'
+    const stagingName = writing ? '.chatlocal-' + randomBytes(12).toString('hex') : undefined
     const command = [action, ...args, name]
-    if (creating) command.push(String(input.length), stagingName)
+    if (writing) command.push(String(input.length), stagingName)
+    if (action === 'replace') command.push(expectedHash.toLowerCase())
     return new Promise((resolve, reject) => {
       const child = spawn(helper, command, {
-        signal: creating ? undefined : signal, timeout: 3000, stdio: ['pipe', 'pipe', 'ignore'], env: {},
+        signal: writing ? undefined : signal, timeout: 3000, stdio: ['pipe', 'pipe', 'ignore'], env: {},
       })
-      const cancelCreate = () => {
+      const cancelWrite = () => {
         if (!child.stdin.writableEnded) child.stdin.end()
       }
-      if (creating) signal?.addEventListener('abort', cancelCreate, { once: true })
+      if (writing) signal?.addEventListener('abort', cancelWrite, { once: true })
       const chunks = []
       let size = 0
       let ready = ''
@@ -118,7 +121,7 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
       let commitRequested = false
       let childError
       child.stdout.on('data', chunk => {
-        if (creating) {
+        if (writing) {
           ready += chunk.toString('latin1')
           if (ready.length > (stagedInode ? 2 : 22) || commitRequested) return child.kill()
           if (!ready.endsWith('\n')) return
@@ -133,17 +136,17 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
                 recorded = true
               } catch (error) {
                 childError = error
-                return cancelCreate()
+                return cancelWrite()
               }
             }
-            if (signal?.aborted || Date.now() >= commitExpiresAt) return cancelCreate()
+            if (signal?.aborted || Date.now() >= commitExpiresAt) return cancelWrite()
             return child.stdin.write('J')
           }
           if (ready !== 'R\n') return child.kill()
           if (!signal?.aborted && Date.now() < commitExpiresAt) {
             commitRequested = true
             child.stdin.end('C')
-          } else cancelCreate()
+          } else cancelWrite()
         } else {
           size += chunk.length
           if (size > limit) child.kill()
@@ -154,7 +157,7 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
       // Node can report cancellation before the process closes its streams.
       child.on('error', error => { childError ??= error })
       child.on('close', async (code, killedBy) => {
-        if (creating) signal?.removeEventListener('abort', cancelCreate)
+        if (writing) signal?.removeEventListener('abort', cancelWrite)
         if (stagedInode && (recorded || killedBy)) {
           const cleared = code === 0 || await discardStage(stateArgs, stagingName, stagedInode)
           if (recorded && cleared) {
@@ -169,17 +172,18 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
         if (commitRequested && (code === null || code === unconfirmedPublication || childError)) {
           reject(new WorkspaceOutcomeUnknown())
         } else if (childError) reject(childError)
-        else if (code === 2 && creating) reject(new WorkspaceConflict('File already exists'))
+        else if (code === 2 && writing) reject(new WorkspaceConflict('File version changed'))
         else if (code === 3 && !truncated) reject(new WorkspaceLimit('Workspace operation limit reached'))
         else if ((code !== 0 && !truncated) || size > limit) reject(new Error('File unavailable'))
         else resolve({ output: Buffer.concat(chunks), truncated })
       })
-      if (creating) child.stdin.write(input)
+      if (writing) child.stdin.write(input)
       else child.stdin.end(input)
     })
   }
   return {
-    canCreate: visibleName,
+    canCreate: isWorkspaceRelativePath,
+    canPublish: rootArgs[1] === stateArgs[1],
     canonicalPath: root,
     id: createHash('sha256').update(JSON.stringify(rootArgs)).digest('hex'),
     async list(name, signal) {
@@ -202,6 +206,9 @@ export async function openWorkspace(path, stateDirectory, { stagingJournal, stat
     },
     async create(name, content, signal, commitExpiresAt) {
       await run('create', name, content, signal, commitExpiresAt)
+    },
+    async replace(name, content, expectedHash, signal, commitExpiresAt) {
+      await run('replace', name, content, signal, commitExpiresAt, expectedHash)
     },
     spawnCommand(command) {
       return spawn(helper, ['execute', ...args, command], { detached: true, env: {}, stdio: ['pipe', 'pipe', 'pipe'] })

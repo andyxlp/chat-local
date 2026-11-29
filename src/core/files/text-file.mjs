@@ -63,8 +63,5 @@ export function decodeWorkspaceText(bytes) {
         throw new RangeError('Invalid text range')
       }
     },
-    metadataForEdit(value) {
-      return encodeWorkspaceText(value, { encoding, bom: bom !== 0 }).metadata
-    },
   }
 }

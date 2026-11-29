@@ -10,8 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/acl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #define LIMIT (256 * 1024)
@@ -99,7 +101,7 @@ static int discard_staged_file(int stage, const char *name, dev_t device, const 
     if (!staging_name(name) || strspn(inode, "0123456789") != strlen(inode) || errno || !expected) return 1;
     if (fstatat(stage, name, &entry, AT_SYMLINK_NOFOLLOW)) return errno != ENOENT;
     if (entry.st_dev != device || (uintmax_t)entry.st_ino != expected) return 4;
-    if (!S_ISREG(entry.st_mode) || (entry.st_mode & 0777) != 0600 || entry.st_nlink != 1 ||
+    if (!S_ISREG(entry.st_mode) || (entry.st_mode & 07111) || entry.st_nlink != 1 ||
         entry.st_uid != getuid()) return 1;
     int fd = openat(stage, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_EXLOCK | O_CLOEXEC);
     if (fd < 0) return 1;
@@ -121,6 +123,60 @@ static ssize_t read_bounded(int fd, unsigned char *buffer) {
         size += (size_t)count;
     }
     return -1;
+}
+
+static int sha256_hex(const unsigned char *buffer, size_t size, char hex_digest[65]) {
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    if (!CC_SHA256(buffer, (CC_LONG)size, digest)) return 1;
+    const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < sizeof(digest); i++) {
+        hex_digest[i * 2] = hex[digest[i] >> 4];
+        hex_digest[i * 2 + 1] = hex[digest[i] & 15];
+    }
+    hex_digest[64] = '\0';
+    return 0;
+}
+
+static int same_file_version(const struct stat *a, const struct stat *b) {
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
+        a->st_nlink == b->st_nlink && a->st_size == b->st_size &&
+        a->st_mtimespec.tv_sec == b->st_mtimespec.tv_sec &&
+        a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
+        a->st_ctimespec.tv_sec == b->st_ctimespec.tv_sec &&
+        a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
+}
+
+static int plain_file_attributes(int fd) {
+    // macOS manages provenance for new files, including the staged inode.
+    const char provenance[] = "com.apple.provenance";
+    char names[sizeof(provenance)];
+    ssize_t length = flistxattr(fd, names, sizeof(names), 0);
+    return length == 0 || (length == sizeof(names) && !memcmp(names, provenance, sizeof(names)));
+}
+
+static int verify_replacement(int dir, const char *name, dev_t device, const char *expected,
+    unsigned char *buffer, struct stat *before) {
+    struct stat named, after;
+    if (fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW)) return errno == ENOENT ? 2 : 1;
+    if (!S_ISREG(named.st_mode) || named.st_dev != device || named.st_nlink != 1) return 1;
+    int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 1;
+    int result = 1;
+    if (!fstat(fd, before) && same_file_version(&named, before) &&
+        before->st_uid == getuid() && (before->st_mode & S_IWUSR) &&
+        !(before->st_mode & 07111) && before->st_flags == 0 &&
+        no_extended_acl(fd) && plain_file_attributes(fd)) {
+        result = 3;
+        if (before->st_size <= LIMIT) {
+            ssize_t size = read_bounded(fd, buffer);
+            char digest[65];
+            result = size == before->st_size && !fstat(fd, &after) &&
+                same_file_version(before, &after) && !sha256_hex(buffer, (size_t)size, digest) &&
+                !strcmp(expected, digest) ? 0 : 2;
+        }
+    }
+    close(fd);
+    return result;
 }
 
 static int write_all(int fd, const unsigned char *buffer, size_t size) {
@@ -293,15 +349,17 @@ int main(int argc, char **argv) {
         close(state);
         return 0;
     }
-    if (argc < 9 || argc > 11) return 1;
+    if (argc < 9 || argc > 12) return 1;
     const char *action = argv[1], *root = argv[2], *name = argv[8];
     int list = !strcmp(action, "list");
     int create = !strcmp(action, "create");
-    if (argc != (create ? 11 : 9)) return 1;
+    int replace = !strcmp(action, "replace");
+    if (argc != (replace ? 12 : create ? 11 : 9)) return 1;
     int info = !strcmp(action, "info");
     int root_info = info && !strcmp(name, ".");
     int execute = !strcmp(action, "execute");
-    if (strlen(name) > (execute ? 8192 : 512) || (create && !safe_name(name))) return 1;
+    if (strlen(name) > (execute ? 8192 : 512)) return 1;
+    const char *relative_path = name;
     const char *staging = argv[5];
     struct stat staging_identity = directory_identity(argv[6], argv[7]);
     int stage = open_private_state(staging, &staging_identity);
@@ -371,18 +429,12 @@ int main(int argc, char **argv) {
             !same_directory(rootfd, parent_path, approved.st_dev, dir) ||
             !same_private_state(stage, staging, &staging_identity)) return 1;
         if (!fingerprint) return write_all(STDOUT_FILENO, buffer, (size_t)size) != 0;
-        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-        if (!CC_SHA256(buffer, (CC_LONG)size, digest)) return 1;
-        const char hex[] = "0123456789abcdef";
-        char sha256[sizeof(digest) * 2 + 1];
-        for (size_t i = 0; i < sizeof(digest); i++) {
-            sha256[i * 2] = hex[digest[i] >> 4];
-            sha256[i * 2 + 1] = hex[digest[i] & 15];
-        }
-        sha256[sizeof(sha256) - 1] = '\0';
+        char sha256[65];
+        if (sha256_hex(buffer, (size_t)size, sha256)) return 1;
         return print_entry(name, &after, 1, sha256);
     }
-    if (!create || staging_identity.st_dev != approved.st_dev) return 1;
+    if ((!create && !replace) || staging_identity.st_dev != approved.st_dev) return 1;
+    if (replace && (strlen(argv[11]) != 64 || strspn(argv[11], "0123456789abcdef") != 64)) return 1;
     char *end;
     unsigned long size = strtoul(argv[9], &end, 10);
     if (end == argv[9] || *end || size > LIMIT || read_exact(STDIN_FILENO, buffer, size)) return 1;
@@ -394,13 +446,29 @@ int main(int argc, char **argv) {
     // Wait for the recovery record before writing bytes, then get separate permission to publish.
     int success = !send_stage_identity(fd) && wait_for_confirmation('J') &&
         same_named_stage(stage, temp, fd) && same_private_state(stage, staging, &staging_identity) &&
-        !write_all(fd, buffer, size) && !fsync(fd) &&
-        !write_all(STDOUT_FILENO, (const unsigned char *)"R\n", 2) && wait_for_confirmation('C') &&
-        same_named_stage(stage, temp, fd) &&
-        same_private_state(stage, staging, &staging_identity) && same_root(rootfd, root, &approved);
+        !write_all(fd, buffer, size) && !fsync(fd) && !flock(rootfd, LOCK_EX) &&
+        !write_all(STDOUT_FILENO, (const unsigned char *)"R\n", 2) && wait_for_confirmation('C');
     int result = 1;
+    struct stat previous, named;
+    if (success && replace) {
+        result = verify_replacement(dir, name, approved.st_dev, argv[11], buffer, &previous);
+        success = result == 0;
+        if (success) {
+            result = 1;
+            success = !fchown(fd, (uid_t)-1, previous.st_gid) && !fchmod(fd, previous.st_mode & 0666);
+        }
+    }
+    success = success && same_named_stage(stage, temp, fd) &&
+        same_private_state(stage, staging, &staging_identity) && same_root(rootfd, root, &approved) &&
+        same_directory(rootfd, parent_path, approved.st_dev, dir);
+    if (success && replace && (fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) ||
+        !same_file_version(&previous, &named))) {
+        success = 0;
+        result = 2;
+    }
     if (success) {
-        if (!renameatx_np(stage, temp, dir, name, RENAME_EXCL | RENAME_NOFOLLOW_ANY)) {
+        unsigned int flags = RENAME_NOFOLLOW_ANY | (create ? RENAME_EXCL : 0);
+        if (!renameatx_np(stage, temp, rootfd, relative_path, flags)) {
             int confirmed = !fsync(dir) && !fsync(stage) && !fcntl(fd, F_FULLFSYNC);
             close(fd);
             return confirmed ? 0 : 5; // Published, but durability was not confirmed.

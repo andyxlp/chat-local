@@ -74,7 +74,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   let workspace
   let publicationWorkspaceId
   const state = { remoteEnabled: false, mode: 'review', workspaceId: null }
-  const canPublishIn = candidate => Boolean(candidate && candidate.id === publicationWorkspaceId)
+  const canPublishIn = candidate => Boolean(candidate?.canPublish && (!synthetic || candidate.id === publicationWorkspaceId))
   const filePublicationEnabled = () => state.remoteEnabled && state.mode === 'edit' && canPublishIn(workspace)
   const selectWorkspace = path => openWorkspace(path, stateDirectory, { stagingJournal: store.stagingJournal, stateArgs })
   async function resolveWorkspace(selection) {
@@ -188,7 +188,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   }
   function setMode(mode) {
     modeRevision++
-    const cancelsAccess = mode === 'off' || state.mode === 'run' || (state.mode === 'edit' && mode === 'review')
+    const cancelsAccess = mode === 'off' || state.mode === 'run' || (state.mode === 'edit' && mode !== 'edit')
     closeRunWindow()
     disableFetch()
     state.remoteEnabled = mode !== 'off'
@@ -514,6 +514,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
       const publicationEnabled = state.mode === 'edit' && canPublishIn(selected)
       const binding = () => commandBinding(grant)
       const jobsEnabled = () => Boolean(binding() && runWindow.jobsEnabled)
+      const fetchEnabled = () => fetchPermission?.grantId === grant.grantId
       function consume(current, id, action) {
         try {
           return approvals.client.consume(current, id, action)
@@ -552,7 +553,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
       }
       async function fetchUrl(url, operationSignal) {
         const permission = fetchPermission
-        if (permission?.grantId !== grant.grantId) return { code: 'FETCH_DISABLED' }
+        if (!fetchEnabled()) return { code: 'FETCH_DISABLED' }
         if (fetchRunning) return { code: 'FETCH_BUSY' }
         fetchRunning = true
         const lifetime = AbortSignal.any([operationSignal, permission.controller.signal])
@@ -564,7 +565,7 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
         }
       }
       return await workspaceHandler(selected, grant, state, signal, store.activity, trackOperation,
-        { publicationEnabled, commands, fetchUrl })(request, response)
+        { publicationEnabled, commands, fetchEnabled, fetchUrl })(request, response)
     } catch {
       if (response.headersSent || response.destroyed) return response.destroy()
       return json(response, 500, { error: failure })

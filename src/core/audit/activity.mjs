@@ -3,7 +3,7 @@ const capacity = 1000
 const operations = new Set([
   'pairing_approve', 'pairing_deny', 'grant_revoke', 'mode_off', 'mode_review', 'mode_edit', 'workspace_select', 'get_current_project',
   'read_file', 'read_files', 'write_file', 'write_files', 'edit_file',
-  'get_file_info', 'list_directory', 'search_files',
+  'get_file_info', 'list_directory', 'search_files', 'get_security_status',
   'mode_run', 'request_approval', 'approval_status', 'command_approve', 'command_deny', 'execute_command',
   'jobs_enable', 'jobs_disable', 'job_stop_local', 'start_job', 'stop_job', 'job_status', 'list_jobs',
   'fetch_enable', 'fetch_disable', 'fetch_url',

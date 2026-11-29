@@ -527,12 +527,13 @@ async function runDemo(decision) {
   return result.output
 }
 
-test('one-command demo exercises approval, stale-edit rejection, preview copy and revocation', { timeout: 10000 }, async () => {
+test('one-command demo exercises local collaboration, command approval and revocation', { timeout: 10000 }, async () => {
   const output = await runDemo('approve')
   let previous = -1
   for (const step of [
     'OAuth grant issued', 'MCP read verified', 'Stale edit rejected', 'MCP edit preview verified',
-    'MCP preview copy verified', 'Grant revoked', 'Demo passed',
+    'MCP nested create verified', 'MCP edit and search verified',
+    'Local command approval and execution verified', 'Grant revoked', 'Demo passed',
   ]) {
     const position = output.indexOf(step)
     assert.ok(position > previous, output)
@@ -543,7 +544,7 @@ test('one-command demo exercises approval, stale-edit rejection, preview copy an
 test('one-command demo defaults to denying the pairing', { timeout: 10000 }, async () => {
   const output = await runDemo('')
   assert.match(output, /Pairing denied\. No grant issued\./)
-  assert.doesNotMatch(output, /OAuth grant issued|MCP preview copy verified/)
+  assert.doesNotMatch(output, /OAuth grant issued|MCP nested create verified|command approval and execution verified/)
 })
 
 test('daemon benchmark reports five fresh process starts and independent idle samples', { timeout: 10000 }, async () => {

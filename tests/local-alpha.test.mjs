@@ -436,9 +436,28 @@ test('background jobs require separate opt-in and exact approval, with scoped mo
       throw new Error('Fixture job did not reach the expected state')
     }
     assert.equal((await owner('/jobs-toggle', { enabled: true })).status, 409)
+    const status = async (peer = client) =>
+      (await peer.callTool({ name: 'get_security_status', arguments: {} })).structuredContent
+    const editStatus = await status()
+    assert.equal(editStatus.mode, 'edit')
+    assert.equal(editStatus.permissions.publishFiles, true)
+    assert.equal(editStatus.permissions.executeCommand, false)
+    assert.equal(editStatus.permissions.fetchPublicHttps, false)
+    assert.equal(editStatus.workspaceId, (await call('get_current_project', {})).structuredContent.workspaceId)
+    assert.ok(editStatus.accessExpiresAt > Date.now())
+    assert.equal(JSON.stringify(editStatus).includes(workspace), false)
     assert.equal((await owner('/mode', { mode: 'run', grantId })).status, 204)
+    const runStatus = await status()
+    assert.equal(runStatus.mode, 'run')
+    assert.equal(runStatus.permissions.publishFiles, false)
+    assert.equal(runStatus.permissions.executeCommand, true)
+    assert.equal(runStatus.approvals.commands, 'once_per_exact_operation')
+    assert.ok(runStatus.runExpiresAt > Date.now() && runStatus.runExpiresAt <= runStatus.accessExpiresAt)
+    assert.equal((await status(other.client)).permissions.executeCommand, false)
     assert.equal((await call('request_approval', action)).structuredContent.code, 'JOBS_DISABLED')
     assert.equal((await owner('/jobs-toggle', { enabled: true })).status, 204)
+    assert.equal((await status()).permissions.startJob, true)
+    assert.equal((await status(other.client)).permissions.startJob, false)
     const obsolete = await request()
     assert.equal((await owner('/command-decide', { id: obsolete, approved: true })).status, 204)
     assert.equal((await owner('/jobs-toggle', { enabled: false })).status, 204)
@@ -467,6 +486,8 @@ test('background jobs require separate opt-in and exact approval, with scoped mo
     const activeAtPause = (await call('start_job', execute(second))).structuredContent.job
     await lookup(activeAtPause.id, status => status.output?.length > 0)
     assert.equal((await owner('/mode', { mode: 'review' })).status, 204)
+    assert.equal((await status()).permissions.previewEdits, false)
+    assert.equal((await status()).permissions.stopJob, false)
     assert.equal((await call('stop_job', { id: activeAtPause.id })).structuredContent.code, 'POLICY_DENIED')
     assert.equal((await owner('/job-stop', { id: activeAtPause.id })).status, 200)
     await lookup(activeAtPause.id, status => status.state === 'canceled')
@@ -579,12 +600,13 @@ test('public fetch requires owner opt-in and disabling it cancels a scoped reque
   }
 })
 
-test('the standard local alpha permits edit previews and refuses file publication', async t => {
+test('the standard local alpha creates files in approved existing directories', async t => {
   const directory = await mkdtemp('/tmp/chatlocal-publication-gate-')
   const state = join(directory, 'state')
   const workspace = join(directory, 'workspace')
   await mkdir(state, { mode: 0o700 })
   await mkdir(workspace)
+  await mkdir(join(workspace, 'Research (Q4)'))
   await writeFile(join(workspace, 'sample.txt'), 'preview fixture')
   const clientId = 'publication-fixture'
   const service = await startLocalAlpha(state, {
@@ -602,7 +624,7 @@ test('the standard local alpha permits edit previews and refuses file publicatio
     headers: { authorization: service.controlAuthorization },
   })
   assert.equal(diagnostics.status, 200)
-  assert.equal(JSON.parse(diagnostics.body).service.filePublicationEnabled, false)
+  assert.equal(JSON.parse(diagnostics.body).service.filePublicationEnabled, true)
   const authorization = await pairSyntheticClient({
     mcpUrl: service.mcpUrl, clientId,
     decide: async pairing => (await post('/approve', pairing)).status === 204,
@@ -613,12 +635,35 @@ test('the standard local alpha permits edit previews and refuses file publicatio
     const read = await call('read_file', { path: 'sample.txt' })
     const edit = { path: 'sample.txt', expected_sha256: read.structuredContent.sha256, old_text: 'fixture', new_text: 'approved' }
     assert.equal((await call('edit_file', { ...edit, preview: true })).content[0].text, 'preview approved')
-    assert.equal((await call('edit_file', edit)).structuredContent.code, 'REPLACEMENT_UNAVAILABLE')
-    const file = { path: 'new.txt', content: 'synthetic publication attempt' }
-    assert.equal((await call('write_file', file)).structuredContent.code, 'PUBLICATION_UNAVAILABLE')
-    assert.equal((await call('write_files', { files: [file] })).structuredContent.code, 'PUBLICATION_UNAVAILABLE')
-    assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), 'preview fixture')
-    assert.deepEqual(await readdir(workspace), ['sample.txt'])
+    const concurrentEdits = await Promise.all(['one', 'two'].map(new_text => call('edit_file', { ...edit, new_text })))
+    assert.equal(concurrentEdits.filter(outcome => !outcome.isError).length, 1)
+    assert.equal(concurrentEdits.filter(outcome => outcome.structuredContent.code === 'VERSION_CONFLICT').length, 1)
+    const winningText = concurrentEdits[0].isError ? 'preview two' : 'preview one'
+    assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), winningText)
+    const winner = concurrentEdits.find(outcome => !outcome.isError)
+    const replacement = await call('write_file', {
+      path: 'sample.txt', content: 'replacement', expected_sha256: winner.structuredContent.sha256,
+    })
+    assert.equal(replacement.isError, undefined)
+    const file = { path: "Research (Q4)/Báo cáo tháng 11, R&D + khách hàng's notes [v2].txt", content: 'synthetic research' }
+    assert.equal((await call('write_file', file)).isError, undefined)
+    assert.equal(await readFile(join(workspace, file.path), 'utf8'), file.content)
+    assert.equal((await call('read_file', { path: file.path.normalize('NFD') })).content[0].text, file.content)
+    const search = await call('search_files', { query: file.content })
+    assert.equal(search.structuredContent.entries[0].path.normalize('NFC'), file.path)
+    assert.equal((await call('write_files', { files: [file] })).structuredContent.files[0].code, 'VERSION_CONFLICT')
+    for (const denied of ['Research (Q4)/.env', 'Research (Q4)/client-token.txt', '../outside.txt', 'missing/report.txt']) {
+      assert.equal((await call('write_file', { ...file, path: denied })).structuredContent.code, 'FILE_UNAVAILABLE')
+    }
+    const protectedPath = 'Research (Q4)/.env'
+    await writeFile(join(workspace, protectedPath), 'synthetic protected fixture')
+    const protectedReplacement = await call('write_file', {
+      ...file, path: protectedPath, expected_sha256: replacement.structuredContent.sha256,
+    })
+    assert.equal(protectedReplacement.structuredContent.code, 'FILE_UNAVAILABLE')
+    assert.equal(await readFile(join(workspace, protectedPath), 'utf8'), 'synthetic protected fixture')
+    assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), 'replacement')
+    assert.deepEqual((await readdir(workspace)).sort(), ['Research (Q4)', 'sample.txt'])
     assert.equal((await readdir(state)).some(name => name.startsWith('.chatlocal-')), false)
   } finally {
     await client.close()
@@ -1371,6 +1416,12 @@ test('OAuth authorization waits for a matching local approval before issuing a c
     size: previewBytes.length, encoding: 'utf-16be', bom: true,
   })
   assert.deepEqual(await readFile(join(workspace, 'notes', 'big-endian.txt')), utf16be)
+  const committedWide = await call('edit_file', {
+    path: 'notes/big-endian.txt', expected_sha256: wideBatch[1].sha256,
+    old_text: 'Bravo', new_text: 'Charlie\nDelta\r\nEcho',
+  })
+  assert.deepEqual(committedWide.structuredContent, wideEdit.structuredContent)
+  assert.deepEqual(await readFile(join(workspace, 'notes', 'big-endian.txt')), previewBytes)
   const copy = await call('write_file', {
     path: 'wide-copy.txt', content: wideEdit.content[0].text,
     encoding: wideEdit.structuredContent.encoding, bom: wideEdit.structuredContent.bom,
@@ -1410,8 +1461,9 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   ] })).structuredContent.code, 'INVALID_BATCH')
   await assert.rejects(readFile(join(workspace, 'wide-preflight.txt')), { code: 'ENOENT' })
   const wideSearch = await call('search_files', { path: 'notes', query: 'Bravo' })
-  assert.deepEqual(wideSearch.structuredContent.entries.map(entry => entry.path),
-    ['notes/big-endian.txt', 'notes/wide.txt'])
+  assert.deepEqual(wideSearch.structuredContent.entries.map(entry => entry.path), ['notes/wide.txt'])
+  const editedWideSearch = await call('search_files', { path: 'notes', query: 'Charlie' })
+  assert.deepEqual(editedWideSearch.structuredContent.entries.map(entry => entry.path), ['notes/big-endian.txt'])
   const mixedEndings = 'first\r\nsecond\nthird'
   await writeFile(join(workspace, 'notes', 'mixed.txt'), mixedEndings)
   const mixedEdit = await call('edit_file', {
@@ -1581,10 +1633,12 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   assert.equal((await call('edit_file', { ...edit, preview: true })).content[0].text, 'local edit')
   assert.equal((await call('edit_file', { ...edit, old_text: 'absent', preview: true })).structuredContent.code,
     'EDIT_NOT_UNIQUE')
-  assert.equal((await call('edit_file', edit)).structuredContent.code, 'REPLACEMENT_UNAVAILABLE')
+  assert.equal((await call('edit_file', edit)).isError, undefined)
+  assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), 'local edit')
   assert.equal((await call('write_file', {
-    path: 'sample.txt', content: 'replaced', expected_sha256,
-  })).structuredContent.code, 'REPLACEMENT_UNAVAILABLE')
+    path: 'sample.txt', content: 'replaced', expected_sha256: createHash('sha256').update('local edit').digest('hex'),
+  })).isError, undefined)
+  assert.equal(await readFile(join(workspace, 'sample.txt'), 'utf8'), 'replaced')
   await writeFile(join(workspace, 'sample.txt'), 'changed by owner')
   assert.equal((await call('edit_file', { ...edit, preview: true })).structuredContent.code, 'VERSION_CONFLICT')
   assert.equal((await call('write_file', {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import childProcess, { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -9,20 +10,24 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { openWorkspace, WorkspaceOutcomeUnknown } from '../src/core/files/workspace.mjs'
 
-async function withStagedCreate(t, verify) {
+async function withStagedCreate(t, verify, { path = 'new.txt', original } = {}) {
   const temp = await realpath(await mkdtemp('/tmp/chatlocal-create-'))
   t.after(() => rm(temp, { force: true, recursive: true }))
   const root = join(temp, 'workspace')
   const state = join(temp, 'state')
   await mkdir(root)
   await mkdir(state, { mode: 0o700 })
+  if (path.includes('/')) await mkdir(join(root, path.slice(0, path.lastIndexOf('/'))), { recursive: true })
+  if (original !== undefined) await writeFile(join(root, path), original)
   const [workspaceIdentity, stateIdentity] = await Promise.all([lstat(root), lstat(state)])
   const content = Buffer.from('synthetic staged bytes')
   const helper = fileURLToPath(new URL('../build/workspace-file', import.meta.url))
   const dirs = [root, String(workspaceIdentity.dev), String(workspaceIdentity.ino),
     state, String(stateIdentity.dev), String(stateIdentity.ino)]
   const stageName = '.chatlocal-0123456789abcdef01234567'
-  const child = spawn(helper, ['create', ...dirs, 'new.txt', String(content.length), stageName], {
+  const action = original === undefined ? 'create' : 'replace'
+  const expectedHash = original === undefined ? [] : [createHash('sha256').update(original).digest('hex')]
+  const child = spawn(helper, [action, ...dirs, path, String(content.length), stageName, ...expectedHash], {
     stdio: ['pipe', 'pipe', 'ignore'], timeout: 3000,
   })
   child.stdin.on('error', () => child.kill())
@@ -64,6 +69,46 @@ test('native create discards its staged file if the daemon closes before authori
     assert.deepEqual(await readdir(state), [])
     assert.deepEqual(await readdir(root), [])
   })
+})
+
+test('native replacement detects a local edit made after staging', async t => {
+  const path = 'drafts/report.txt'
+  await withStagedCreate(t, async ({ root, state, finish }) => {
+    const target = join(root, path)
+    await writeFile(target, 'intervening local draft')
+    assert.deepEqual(await finish('C'), [2, null])
+    assert.equal(await readFile(target, 'utf8'), 'intervening local draft')
+    assert.deepEqual(await readdir(state), [])
+  }, { path, original: 'original draft' })
+})
+
+test('native nested create refuses a parent moved outside the workspace before commit', async t => {
+  await withStagedCreate(t, async ({ root, state, finish }) => {
+    const outside = root + '-outside'
+    await rename(join(root, 'drafts'), outside)
+    await symlink(outside, join(root, 'drafts'))
+    assert.deepEqual(await finish('C'), [1, null])
+    assert.deepEqual(await readdir(outside), [])
+    assert.deepEqual(await readdir(state), [])
+  }, { path: 'drafts/report.txt' })
+})
+
+test('canceled or killed native replacement leaves the destination intact and recovers its stage', async t => {
+  for (const interrupted of [false, true]) {
+    await t.test(interrupted ? 'helper killed' : 'commit canceled', async t => {
+      await withStagedCreate(t, async ({ root, state, closed, finish, kill, discard }) => {
+        if (interrupted) {
+          assert.equal(kill(), true)
+          assert.deepEqual(await closed, [null, 'SIGKILL'])
+          discard()
+        } else {
+          assert.deepEqual(await finish(), [1, null])
+        }
+        assert.equal(await readFile(join(root, 'new.txt'), 'utf8'), 'original draft')
+        assert.deepEqual(await readdir(state), [])
+      }, { original: 'original draft' })
+    })
+  }
 })
 
 test('the native recovery action removes only the assigned file left by a killed helper', async t => {

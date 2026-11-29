@@ -7,6 +7,8 @@ Assets: local files and metadata, private research/company documents, credential
 
 ## Threats and controls
 
+M1 workspace publication serializes ChatLocal operations and rechecks path identity and expected hashes before an atomic rename. An uncoordinated process running locally can still modify or move files or directories during the final check-to-rename interval. See the [M1 write contract](docs/adr/0004-practical-workspace-writes.md).
+
 | ID | Threat / mandatory control |
 |---|---|
 | S01 | Original author/supply chain: no upstream runtime callback, remote management, auto-download or auto-execute; pin dependencies, reviewed releases and documented provenance; no third-party scripts/fonts/telemetry. |

@@ -50,6 +50,7 @@ const commandAction = (workspace, args, tool) => ({
 // The SDK compiles each schema object. Keep the validators independent of request policy state.
 const inputSchemas = {
   get_current_project: schema({}),
+  get_security_status: schema({}),
   read_file: schema({ path, ...ranges }, ['path']),
   read_files: schema({ paths: array(path) }),
   list_directory: schema({ path, ...pageFields }, []),
@@ -155,19 +156,16 @@ async function search(workspace, args, signal) {
 }
 
 async function write(workspace, args, signal, expiresAt, prepared) {
-  if (args.expected_sha256 !== undefined) {
-    const content = await workspace.read(args.path, signal)
-    if (hash(content) !== args.expected_sha256.toLowerCase()) return failure('VERSION_CONFLICT')
-    return failure('REPLACEMENT_UNAVAILABLE')
-  }
   const { bytes, metadata } = prepared ?? encodeWorkspaceText(args.content, args)
   if (bytes.length > byteLimit) return failure('LIMIT_EXCEEDED')
-  await workspace.create(args.path, bytes, signal, expiresAt)
-  return { content: [{ type: 'text', text: 'Created file' }], structuredContent: metadata }
+  const replace = args.expected_sha256 !== undefined
+  if (replace) await workspace.replace(args.path, bytes, args.expected_sha256, signal, expiresAt)
+  else await workspace.create(args.path, bytes, signal, expiresAt)
+  return { content: [{ type: 'text', text: replace ? 'Replaced file' : 'Created file' }], structuredContent: metadata }
 }
 
 export function workspaceHandler(workspace, grant, state, accessSignal, activity, trackOperation,
-  { publicationEnabled, commands, fetchUrl }) {
+  { publicationEnabled, commands, fetchEnabled, fetchUrl }) {
   return toNodeHandler(createMcpHandler(() => {
     const server = new McpServer({ name: 'ChatLocal', version: '0.0.0' }, { instructions })
     const register = (name, options, capability, operation, timeoutMs = 8000) => server.registerTool(name, options, (args, extra) => trackOperation(async () => {
@@ -211,6 +209,42 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
     }, 'read', async (_args, signal) => {
       await workspace.info('.', signal)
       return result({ workspaceId: workspace.id })
+    })
+    register('get_security_status', {
+      description: 'Report effective permissions, approved workspace scope, expiration, and local approval requirements.',
+      inputSchema: inputSchemas.get_security_status, annotations: { readOnlyHint: true },
+    }, 'read', async (_args, signal) => {
+      await workspace.info('.', signal)
+      const canWrite = !workspaceDenial({ grant, state, workspaceId: workspace.id, capability: 'write', now: Date.now() })
+      const run = commands.binding()
+      return result({
+        listener: 'loopback',
+        mode: state.mode,
+        workspaceId: workspace.id,
+        accessExpiresAt: grant.expiresAt,
+        runExpiresAt: run?.expiresAt ?? null,
+        permissions: {
+          readFiles: true,
+          previewEdits: canWrite,
+          publishFiles: canWrite && publicationEnabled,
+          executeCommand: canWrite && Boolean(run),
+          startJob: canWrite && commands.jobsEnabled(),
+          inspectOwnJobs: true,
+          stopJob: canWrite,
+          fetchPublicHttps: fetchEnabled(),
+        },
+        approvals: {
+          workspace: 'local_oauth_consent',
+          publication: 'write_grant_and_local_edit_mode',
+          commands: 'once_per_exact_operation',
+          jobs: 'local_opt_in_and_once_per_exact_operation',
+          fetch: 'local_grant_opt_in',
+        },
+        risks: [
+          'Approved commands and jobs run with owner OS permissions and can access files outside the workspace and the network.',
+          'Uncoordinated local editors can race the final file version check.',
+        ],
+      })
     })
     register('fetch_url', {
       description: 'Read bounded UTF-8 text over public HTTPS when the owner has enabled fetch for this grant.',
@@ -353,13 +387,13 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       annotations: { readOnlyHint: true },
     }, 'read', async (args, signal) => result(await search(workspace, args, signal)))
     register('write_file', {
-      description: publicationEnabled ? 'Create a new UTF-8 or BOM-marked UTF-16 fixture file.' : 'File publication is unavailable.',
+      description: publicationEnabled ? 'Create a text file, or replace it with an expected SHA-256, in an existing directory.' : 'File publication is unavailable.',
       inputSchema: inputSchemas.write_file,
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', (args, signal) => publicationEnabled
       ? write(workspace, args, signal, grant.expiresAt) : failure('PUBLICATION_UNAVAILABLE'))
     register('write_files', {
-      description: publicationEnabled ? 'Create fixture files after preflight and return per-file outcomes.' : 'File publication is unavailable.',
+      description: publicationEnabled ? 'Write text files after preflight and return independent per-file outcomes.' : 'File publication is unavailable.',
       inputSchema: inputSchemas.write_files,
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', async ({ files }, signal) => {
@@ -397,7 +431,7 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       return result({ files: outcomes })
     })
     register('edit_file', {
-      description: 'Preview an exact unique edit against a verified SHA-256. In-place commit requires safe replacement.',
+      description: 'Preview or commit an exact unique text edit against an expected SHA-256.',
       inputSchema: inputSchemas.edit_file,
       annotations: { readOnlyHint: false, destructiveHint: true },
     }, 'write', async (args, signal) => {
@@ -413,9 +447,13 @@ export function workspaceHandler(workspace, grant, state, accessSignal, activity
       if (usesCRLF) replacement = replacement.replace(/(?<!\r)\n/gu, '\r\n')
       if (usesCR) replacement = replacement.replace(/\r?\n/gu, '\r')
       const updated = content.slice(0, start) + replacement + content.slice(start + args.old_text.length)
-      const metadata = file.metadataForEdit(updated)
+      const { bytes, metadata } = encodeWorkspaceText(updated, file.metadata)
       if (metadata.size > byteLimit || Buffer.byteLength(updated) > byteLimit) return failure('LIMIT_EXCEEDED')
-      if (args.preview !== true) return failure('REPLACEMENT_UNAVAILABLE')
+      if (args.preview !== true) {
+        if (!publicationEnabled) return failure('PUBLICATION_UNAVAILABLE')
+        await workspace.replace(args.path, bytes, args.expected_sha256, signal, grant.expiresAt)
+        return { content: [{ type: 'text', text: 'Edited file' }], structuredContent: metadata }
+      }
       return { content: [{ type: 'text', text: updated }], structuredContent: metadata }
     })
     return server
