@@ -213,23 +213,21 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
   let store
   let resource
   let lastToolCall = null
-  const toolActivity = {
-    record(operation, outcome, clientId) {
-      lastToolCall = { operation, outcome, time: Date.now() }
-      store.activity.record(operation, outcome, clientId)
-    },
+  const connectionStatus = () => {
+    const grants = store.listGrants().filter(grant => grant.workspaceId === state.workspaceId &&
+      issuer.hasRegistration(grant))
+    const activity = grants.some(grant => grant.grantId === lastToolCall?.grantId) ? lastToolCall.activity : null
+    return {
+      daemon: 'ready',
+      endpoint: resource.href,
+      tunnel: { provider: 'tailscale-funnel', publicReachability: 'unverified' },
+      authorization: {
+        activeGrants: grants.length,
+        pendingPairings: issuer.pendingPairings().length,
+      },
+      clientActivity: activity,
+    }
   }
-  const connectionStatus = () => ({
-    daemon: 'ready',
-    endpoint: resource.href,
-    tunnel: { provider: 'tailscale-funnel', publicReachability: 'unverified' },
-    authorization: {
-      activeGrants: store.listGrants().filter(grant => grant.workspaceId === state.workspaceId &&
-        issuer.hasRegistration(grant)).length,
-      pendingPairings: issuer.pendingPairings().length,
-    },
-    clientActivity: lastToolCall,
-  })
   let authorizationWindowEnds = 0
   let authorizationStarts = 0
   let activeTokenRequests = 0
@@ -611,6 +609,12 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
         } finally {
           fetchRunning = false
         }
+      }
+      const toolActivity = {
+        record(operation, outcome, clientId) {
+          lastToolCall = { grantId: grant.grantId, activity: { operation, outcome, time: Date.now() } }
+          store.activity.record(operation, outcome, clientId)
+        },
       }
       return await workspaceHandler(selected, grant, state, signal, toolActivity, trackOperation,
         { publicationEnabled, commands, fetchEnabled, fetchUrl, tunneled: Boolean(publicOrigin) })(request, response)

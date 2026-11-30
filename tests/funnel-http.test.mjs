@@ -349,6 +349,7 @@ test('Funnel isolates owner routes and preserves one Review grant through pause,
   }
   assert.equal((await browser.refresh(rotated.refresh_token)).status, 400)
   assert.equal((await status()).connection.authorization.activeGrants, 0)
+  assert.equal((await status()).connection.clientActivity, null)
 })
 
 test('Funnel preserves the Edit grant and exact local command approval gates', async t => {

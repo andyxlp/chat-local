@@ -136,12 +136,12 @@ async function closeService() {
   paused = false
 }
 
-async function shutdown() {
-  closing ??= (async () => {
+function shutdown() {
+  closing ??= Promise.resolve().then(async () => {
     lifecycle.abort()
     input.close()
     await closeService()
-  })()
+  })
   return closing
 }
 
@@ -255,23 +255,24 @@ async function start(kind) {
 async function snapshot() {
   let pending = []
   let granted = false
+  let hostedReadObserved = false
   if (service) {
     const pairing = await control('/pairing-challenges')
     pending = pairing.pending
-    const grants = await control('/grants')
-    granted = grants.length > 0
-    if (origin && !paused) {
-      const status = await control('/status')
-      if (grants.length) {
-        browserState = 'completed'
-        if (fixture && workspace === fixture && status.connection?.clientActivity?.operation === 'read_file' &&
-            status.connection.clientActivity.outcome === 'success') verified = true
-      } else if (pairing.phase) browserState = pairing.phase
+    const status = await control('/status')
+    if (origin) {
+      granted = status.connection?.authorization.activeGrants > 0
+      if (!paused && pairing.phase) browserState = pairing.phase
+      const activity = status.connection?.clientActivity
+      hostedReadObserved = granted && !paused && activity?.operation === 'read_file' && activity.outcome === 'success'
+    } else {
+      granted = (await control('/grants')).some(grant => grant.workspaceId === status.workspaceId &&
+        grant.clientId === 'local-rehearsal')
     }
   }
   return { workspace, fixture, ready: !!service, paused, tunnelReady, test: !!demoFixture,
     endpoint: origin && origin+'/mcp', clientId: registration?.client_id, callback: registration?.redirect_uris[0],
-    phase: browserState, note, verified, pending, granted }
+    phase: browserState, note, verified, hostedReadObserved, pending, granted }
 }
 
 async function handle(command) {

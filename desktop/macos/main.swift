@@ -199,7 +199,7 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
         state = [:]
         update()
         if terminating { NSApp.reply(toApplicationShouldTerminate: true) }
-        else { feedback.stringValue = "Local service stopped. Reopen ChatLocal to start again." }
+        else { feedback.stringValue = "Local service stopped. Quit ChatLocal, then open it again." }
     }
 
     private func poll() {
@@ -231,6 +231,8 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let ready = state["ready"] as? Bool == true
         let paused = state["paused"] as? Bool == true
         let verified = state["verified"] as? Bool == true
+        let hostedRead = state["hostedReadObserved"] as? Bool == true
+        let granted = state["granted"] as? Bool == true
         let isDemo = state["test"] as? Bool == true
         let endpoint = state["endpoint"] as? String
         let phase = state["phase"] as? String ?? ""
@@ -238,12 +240,15 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
         folder.stringValue = selected ?? "No folder selected"
         if busy == "hosted" { status.stringValue = "Checking Tailscale and HTTPS…" }
         else if paused { status.stringValue = "Paused • Remote access off" }
-        else if verified { status.stringValue = "Verified read • Review access" }
+        else if verified { status.stringValue = "Verified sample.txt • Local rehearsal" }
+        else if hostedRead { status.stringValue = "Hosted read observed • Check returned text in ChatGPT" }
         else if ready {
             let labels = ["waiting": "Waiting for pairing", "completing": "Completing pairing",
-                "completed": "Pairing completed • Waiting for test read", "denied": "Pairing denied",
+                "completed": granted ? "Pairing completed • Waiting for test read" : "Waiting for authorization",
+                "denied": "Pairing denied",
                 "expired": "Pairing expired", "failed": "Test read failed"]
-            status.stringValue = labels[phase] ?? "Ready • Review access"
+            status.stringValue = granted && phase == "waiting" && (state["pending"] as? [[String: Any]])?.isEmpty == true
+                ? "Authorized for this folder • Review access" : labels[phase] ?? "Ready • Review access"
         } else { status.stringValue = "Off • No folder access" }
         if isDemo {
             guide.stringValue = "Local rehearsal. Approve the synthetic request here. ChatLocal will read sample.txt through MCP."
