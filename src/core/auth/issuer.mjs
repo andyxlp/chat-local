@@ -42,6 +42,12 @@ function continueInBrowser(response, path) {
     `<p>Returning to your OAuth client. <a href="${path}">Continue</a> if this page stays open.</p>`, path)
 }
 
+function pairingRedirect(response, id, waiting = false) {
+  return response.writeHead(303, {
+    Location: '/pair/' + id + (waiting ? '?waiting=1' : ''), 'Cache-Control': 'no-store', 'Content-Length': '0',
+  }).end()
+}
+
 export function createIssuer(resource, registration, adapter, workspaceAvailable) {
   const secure = resource.protocol === 'https:'
   const clients = Array.isArray(registration) ? registration : [registration]
@@ -268,6 +274,7 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
           const verified = provider.createContext(request, response).cookies
             .get(provider.cookieName('interaction'), { signed: true }) === id
           if (verified && entry?.status === 'consumed') {
+            if (request.method === 'POST') return pairingRedirect(response, id)
             return pairingPage(response, 200, entry.denied ? 'Pairing denied' : 'Pairing completed',
               '<p>Return to your OAuth client. Start a fresh connection there if it still needs access.</p>')
           }
@@ -280,8 +287,11 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
           details.params.resource !== resource.href || details.params.scope !== scope) {
         return json(response, 404, { error: 'PAIRING_UNKNOWN' })
       }
-      if (wantsHtml && entry?.status === 'awaiting-browser') return continueInBrowser(response, entry.resumePath)
+      if (wantsHtml && entry?.status === 'awaiting-browser') {
+        return request.method === 'POST' ? pairingRedirect(response, id) : continueInBrowser(response, entry.resumePath)
+      }
       if (wantsHtml && entry?.status === 'finishing') {
+        if (request.method === 'POST') return pairingRedirect(response, id)
         return pairingPage(response, 409, 'Completing pairing', '<p>Return to ChatLocal or refresh this page.</p>')
       }
       if (wantsHtml && entry?.status === 'canceled') {
@@ -304,7 +314,7 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
         }
         pending.set(id, pairing)
         const redirect = pairing.context.redirectOrigin
-        if (wantsHtml) return renderPairing(response, pairing)
+        if (wantsHtml) return renderPairing(response, pairing, pairing.status === 'pending' && request.url.endsWith('?waiting=1') ? 409 : 200)
         if (pairing.status !== 'pending') return json(response, 200, { id, status: pairing.status })
         return json(response, 200, { id, code: pairing.code, clientId: pairing.context.clientId, redirect })
       }
@@ -312,7 +322,7 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
         return json(response, 403, { error: 'ORIGIN_DENIED' })
       }
       if (!entry || !['approved', 'denied'].includes(entry.status)) {
-        if (wantsHtml && entry?.status === 'pending') return renderPairing(response, entry, 409)
+        if (wantsHtml && entry?.status === 'pending') return pairingRedirect(response, id, true)
         return json(response, 409, { error: 'APPROVAL_REQUIRED' })
       }
       const denied = entry.status === 'denied'
@@ -348,7 +358,7 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
       entry.status = 'awaiting-browser'
       entry.resumePath = '/auth/' + id
       entry.redirectDigest = fingerprintRedirect(details.params.redirect_uri)
-      if (wantsHtml) return continueInBrowser(response, entry.resumePath)
+      if (wantsHtml) return pairingRedirect(response, id)
       return response.writeHead(303, { Location: returnTo, 'Content-Length': '0' }).end()
     },
   }

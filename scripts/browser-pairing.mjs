@@ -173,7 +173,9 @@ try {
   const pairedPage = history.entries.slice(0, history.currentIndex).findLast(entry => entry.url === first.page)
   if (pairedPage) await cdp('Page.navigateToHistoryEntry', { entryId: pairedPage.id }, sessionId)
   else await navigate(first.page)
-  await pageHas('Pairing completed')
+  try { await pageHas('Pairing completed') } catch (error) {
+    console.error(await evalJS("JSON.stringify({pathname:location.pathname.split('/')[1],heading:document.querySelector('h1')?.innerText,requiresResubmit:document.body?.innerText.includes('resubmission')})")); throw error
+  }
 
   const duplicate = await authorize()
   await decide(duplicate)

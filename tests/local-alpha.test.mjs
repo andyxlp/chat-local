@@ -1097,9 +1097,11 @@ test('OAuth authorization waits for a matching local approval before issuing a c
   const pairing = await response.json()
   assert.equal((await browser(interaction, continuation)).status, 409)
   const html = { accept: 'text/html' }
-  const premature = await browser(interaction, {
+  const pendingRedirect = await browser(interaction, {
     method: 'POST', headers: { ...html, origin: service.mcpUrl.origin },
   })
+  assert.equal(pendingRedirect.status, 303)
+  const premature = await browser(pendingRedirect.headers.get('location'), {headers: html})
   assert.equal(premature.status, 409)
   assert.match(premature.headers.get('content-type'), /^text\/html/)
   assert.equal(premature.headers.get('cache-control'), 'no-store')

@@ -216,7 +216,8 @@ test('Funnel pairing form preserves same-origin submission and blocks untrusted 
   // The Fetch Standard serializes the Origin as null for a form POST with no-referrer.
   assert.equal(page.headers.get('referrer-policy'), 'same-origin')
 
-  const waiting = await send(pending.path, { method: 'POST', headers: { ...headers, origin: publicOrigin } })
+  const waitingRedirect = await send(pending.path, { method: 'POST', headers: { ...headers, origin: publicOrigin } })
+  const waiting = await send(redirect(waitingRedirect), { headers })
   assert.equal(waiting.status, 409)
   assert.equal(waiting.headers.get('referrer-policy'), 'same-origin')
 
@@ -227,7 +228,8 @@ test('Funnel pairing form preserves same-origin submission and blocks untrusted 
     assert.equal((await denied.json()).error, 'ORIGIN_DENIED')
     assert.equal(denied.headers.get('location'), null)
   }
-  const allowed = await send(pending.path, { method: 'POST', headers: { ...headers, origin: publicOrigin } })
+  const allowedRedirect = await send(pending.path, { method: 'POST', headers: { ...headers, origin: publicOrigin } })
+  const allowed = await send(redirect(allowedRedirect), { headers })
   assert.equal(allowed.status, 200)
   const pageText = await allowed.text()
   assert.match(pageText, /Completing pairing/)
