@@ -2,9 +2,29 @@
   "name": "chatlocal",
   "version": "0.0.0",
   "private": true,
-  "description": "ChatLocal engineering specification (pre-implementation; not runnable)",
+  "description": "ChatLocal secure loopback alpha",
   "license": "MIT",
+  "type": "module",
   "files": [],
-  "scripts": {},
-  "engines": {}
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "benchmark": "node scripts/benchmark.mjs",
+    "benchmark:daemon": "node scripts/benchmark-daemon.mjs",
+    "pretest": "node scripts/build-native.mjs",
+    "alpha": "node src/cli/alpha.mjs",
+    "prealpha:demo": "node scripts/build-native.mjs",
+    "alpha:demo": "node scripts/alpha-demo.mjs",
+    "build:native": "node scripts/build-native.mjs"
+  },
+  "engines": {
+    "node": "26.13.1"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "oidc-provider": "9.15.1"
+  }
 }

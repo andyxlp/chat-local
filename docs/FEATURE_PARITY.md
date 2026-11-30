@@ -24,7 +24,7 @@ Original baseline: Easy MCP v2.3.1, server.js at commit 2c94bed8be2594b0759e9bee
 | F18 | set_project | Preserve workspace switching via local picker; optional remote request proposes existing approved workspace or requests local grant, never expands scope. No raw remote set-project capability. |
 | F19 | Dashboard + native folder picker | Native menu bar/local dashboard with recent workspaces, security modes, status, jobs, approvals, diagnostics. |
 | F20 | Local launcher + CLI options | User-level app, start/stop/status controls, documented CLI for troubleshooting; no auto-killing arbitrary processes or inherited legacy flags. |
-| F21 | Tunnel modes | Local-only, Tailscale Funnel, named Cloudflare, optional temporary Quick Tunnel debug. Stable URL for production. |
+| F21 | Tunnel modes | Local-only plus one stable adapter in v1: Tailscale Funnel first, named Cloudflare if eligible and needed. The second adapter and any Quick Tunnel debug integration are deferred. |
 | F22 | MCP JSON-RPC / Streamable HTTP | Negotiated protocol versions; legacy SSE conditional on verified secure client need, not insecure parity. |
 | F23 | OAuth | Replace original auto-authorization; secure locally approved grants, resource binding, revocation/rotation. |
 | F24 | Activity/uptime/recent jobs | Local bounded audit and independent reachability, not misleading uptime. |

@@ -12,6 +12,8 @@ Follow OAuth 2.1 and relevant MCP revision: protected-resource metadata (RFC 972
 
 ## Client-specific acceptance matrix
 
+ChatGPT is the only client required for v1 acceptance. Claude and Gemini are future targets. Compatible custom clients use the same MCP and OAuth interface and need their own evidence before being listed as supported.
+
 | Client | Target | Required evidence |
 |---|---|---|
 | ChatGPT | Available custom remote MCP app/connector; read/write and tool calls as account supports | UI/account tier, auth flow, list/call, write, permission denied, shell approval request and retry, revoke, token refresh, idle/restart reconnect, screenshot/log redacted |
