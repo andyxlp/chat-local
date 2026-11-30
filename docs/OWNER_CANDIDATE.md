@@ -10,6 +10,8 @@ The Apple Silicon owner build is a local, ad-hoc signed `ChatLocal.app`. It bund
 
 ## Hosted setup after review
 
+With ChatLocal Off, click **Check Connection Readiness** to check Tailscale sign-in, HTTPS certificate eligibility, Funnel permission and port 443. This check uses local status commands and leaves public access off.
+
 For the first authorized hosted test, select the generated test folder. Click **Start ChatGPT Connection** and follow the in-app Tailscale and OAuth instructions. If the hostname lacks HTTPS or the Funnel capability, complete the official provider step and retry from ChatLocal. Inspect the exact endpoint, selected folder and shutdown procedure with the reviewer before activating a public route.
 
 1. Keep the connector in Review. Open the existing plugin’s settings and compare the server URL, client ID, exact callback, `client_secret_post`, and base scope `workspace` with ChatLocal. Update the existing plugin with the app’s **Copy Client ID** and **Copy Client Secret** values if they differ. Paste the secret directly into ChatGPT. If the workspace offers no supported way to change the existing settings, stop before connecting and record that blocker.
