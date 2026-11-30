@@ -6,6 +6,8 @@ ChatLocal is a planned lightweight, independently maintained macOS bridge that l
 
 **Status: development alpha.** Authenticated MCP supports bounded text reads, listings, search, and hash-checked edits in an approved workspace. The Tailscale Funnel configuration has local HTTP test coverage. Live ChatGPT validation and the native app are pending. The original Easy MCP reference contains a known OAuth authorization flaw and is preserved for historical inspection only.
 
+The ready-to-run Apple Silicon development candidate, local validation and rebuild procedure are documented in [Mac candidate](docs/OWNER_CANDIDATE.md).
+
 ## Start here (Codex or any implementation agent)
 
 1. Read [AGENTS.md](AGENTS.md) and [Product specification](docs/PRODUCT_SPEC.md).
