@@ -16,6 +16,7 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var timer: Timer?
     private var busy: String?
     private var queued: (String, [String: Any])?
+    private var lastPoll: TimeInterval = 0
     private var state: [String: Any] = [:]
     private var requestRows: [[String: Any]] = []
     private var terminating = false
@@ -177,6 +178,8 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     copy(secret, temporary: true)
                     feedback.stringValue = "Paste the secret into ChatGPT. Clipboard clears in 60 seconds."
                 } else {
+                    if finished == "status", queued == nil,
+                        NSDictionary(dictionary: state).isEqual(to: result) { continue }
                     state = result
                     update()
                     if finished == "fixture" { pickFolder() }
@@ -199,7 +202,14 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
         else { feedback.stringValue = "Local service stopped. Reopen ChatLocal to start again." }
     }
 
-    private func poll() { if busy == nil && !terminating { send("status") } }
+    private func poll() {
+        guard busy == nil, !terminating else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let interval: TimeInterval = window.isVisible ? 1 : 4
+        guard now - lastPoll >= interval else { return }
+        lastPoll = now
+        send("status")
+    }
 
     private func send(_ action: String, _ data: [String: Any] = [:]) {
         if busy == "status" && action != "status" { queued = (action,data); return }
@@ -213,7 +223,7 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
         bytes.append(10)
         do { try writer.write(contentsOf: bytes) }
         catch { exited() }
-        update()
+        if action != "status" { update() }
     }
 
     private func update() {
