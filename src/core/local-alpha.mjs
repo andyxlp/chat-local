@@ -316,6 +316,11 @@ async function startAlpha(statePath, { client, workspace: workspacePath, port = 
     if (request.url === '/pairings' && request.method === 'GET') {
       return json(response, 200, issuer?.pendingPairings() ?? [])
     }
+    if (request.url === '/pairing-challenges' && request.method === 'GET') {
+      return json(response, 200, {
+        pending: issuer?.pendingPairings(true) ?? [], phase: issuer?.pairingProgress() ?? null,
+      })
+    }
     if (request.url === '/command-approvals' && request.method === 'GET') {
       return json(response, 200, runTimeRemaining() > 0 ? approvals.owner.pending() : [])
     }

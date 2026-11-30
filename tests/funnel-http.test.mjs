@@ -228,8 +228,12 @@ test('Funnel pairing form preserves same-origin submission and blocks untrusted 
     assert.equal(denied.headers.get('location'), null)
   }
   const allowed = await send(pending.path, { method: 'POST', headers: { ...headers, origin: publicOrigin } })
-  const resume = redirect(allowed)
-  assert.equal(new URL(resume).origin, publicOrigin)
+  assert.equal(allowed.status, 200)
+  const pageText = await allowed.text()
+  assert.match(pageText, /Completing pairing/)
+  assert.match(pageText, /http-equiv="refresh"/)
+  const resume = /href="(\/auth\/[a-zA-Z0-9_-]+)"/.exec(pageText)?.[1]
+  assert.ok(resume)
   assert.ok(new URL(redirect(await browser.browse(resume))).searchParams.has('code'))
 })
 
@@ -256,7 +260,7 @@ test('Funnel isolates owner routes and preserves one Review grant through pause,
   })
 
   const ownerBearer = fixture.service.controlAuthorization
-  for (const path of ['/status', '/workspace', '/diagnostics', '/activity', '/pairings',
+  for (const path of ['/status', '/workspace', '/diagnostics', '/activity', '/pairings', '/pairing-challenges',
     '/command-approvals', '/jobs', '/grants']) {
     assert.equal((await send(path, { headers: { authorization: ownerBearer } })).status, 404, path)
   }

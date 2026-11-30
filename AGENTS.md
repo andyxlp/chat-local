@@ -14,8 +14,8 @@ This is the owner's approved direction and engineering handoff dated 2026-11-26.
 - Keep docs and tests in sync; identify each requirement and test ID in PRs. Update docs/DELIVERY_STATUS.md with actual commits, commands, pass/fail/blocked, environment, evidence and residual risks. All nonlocal/manual tests are initially NOT RUN.
 - Preserve MIT copyright/license and attribution. Do not rename a GitHub repository or change permissions/visibility automatically; owner controls those settings.
 
-## First engineering task
-Implement Phase 0 (baseline inventory, runnable test harness, protocol/client compatibility spike and architecture decisions) from docs/IMPLEMENTATION_PLAN.md. Then implement the phases in order. Provide a working, tested local alpha before attempting a public tunnel. No claims that this handoff itself contains application code.
+## Active milestone
+Build one ready-to-run macOS candidate from the latest reviewed ChatLocal PR #1 baseline. The candidate sequence in [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) takes precedence over historical phase order. Trace pairing in a real local browser and verify recovery, then demonstrate the picker, setup, one local approval, verified read, menu-bar lifecycle, pause/resume and owned shutdown through the actual candidate. Keep public ingress off until the applicable independent review and exact owner authorization. Preserve all remaining requirements. Prioritize hosted connectivity and same-endpoint uptime after the local candidate checkpoint.
 
 ## Definition of done
 Every mandatory acceptance criterion has traceable evidence, the independent security review is signed off, actual macOS installer/menu-bar lifecycle is tested, the owner verifies each supported cloud client, and known limitations are documented. A failing or unavailable test is not a pass. See docs/ACCEPTANCE_CRITERIA.md.

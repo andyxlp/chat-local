@@ -1,6 +1,14 @@
 # Implementation plan — Codex execution sequence
 
-Status: approved engineering direction; no code or tests run. Implement in separate branches, small PRs, evidence per requirement. Do not publish binaries or expose owner workstation until gates pass. All phases below produce concrete artifacts.
+## Active delivery sequence
+
+Start from draft PR #1 at `9b7e5af22869445901c59fce04cd5499ce4ff06f`. This sequence supersedes the phase order below. The original requirements and release gates still apply.
+
+1. **Usable Mac candidate.** Trace real browser OAuth with a synthetic callback, repair pairing recovery, and assemble the existing Node core and native file helper with a small Swift/AppKit companion. Demonstrate folder picker, guided connection, one local owner approval, verified synthetic read, window close, menu-bar pause/resume and quit. Record packaging and separate app, core and tunnel measurements. Stop at one reviewable local checkpoint with an owner validation procedure.
+2. **Hosted validation and uptime.** After pre-exposure review and exact owner authorization, validate the existing ChatGPT connection. Then prioritize same-endpoint recovery, refresh rotation, three-hour idle, and the 8-hour and 24-hour reliability runs. Keep actual provider results distinct from local fixtures.
+3. **Remaining parity and release.** Finish remaining Git, binary and other parity requirements, updater and uninstall validation, and additional-client evaluation. Complete independent release review, signing and owner acceptance.
+
+The historical phases below trace scope and acceptance gates. They do not constrain the new milestone order. No public exposure or published binaries before the applicable gates.
 
 | Phase | Scope and deliverables | Exit gate |
 |---|---|---|

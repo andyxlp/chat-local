@@ -8,14 +8,7 @@ const fingerprintRedirect = uri => createHash('sha256').update(uri).digest('hex'
 const staticClientFields = new Set(['client_id', 'client_name', 'redirect_uris', 'token_endpoint_auth_method', 'client_secret'])
 const localClientAuthMethods = ['none', 'client_secret_basic', 'client_secret_post']
 
-function renderPairing(response, pairing, status = 200) {
-  const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  const context = pairing.context
-  const heading = status === 409 ? 'Waiting for local approval' : 'Pair ChatLocal'
-  const description = pairing.status === 'pending'
-    ? `<p>Request <code>${context.id}</code>. Pairing code <code>${pairing.code}</code>.</p>
-<p>Approve or deny the matching request locally, then continue here.</p>`
-    : `<p>The local owner ${pairing.status} this request.</p>`
+function pairingPage(response, status, heading, content, resumePath) {
   return response.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -23,10 +16,30 @@ function renderPairing(response, pairing, status = 200) {
     'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin',
     'X-Content-Type-Options': 'nosniff',
   }).end(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Pair ChatLocal</title>
-<h1>${heading}</h1><p>Confirm you started this request for ${escape(context.redirectOrigin)}.</p>
+${resumePath ? `<meta http-equiv="refresh" content="0;url=${resumePath}">` : ''}
+<h1>${heading}</h1>${content}</html>`)
+}
+
+function renderPairing(response, pairing, status = 200) {
+  const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  const context = pairing.context
+  const waiting = pairing.status === 'pending'
+  const heading = waiting ? (status === 409 ? 'Waiting for local approval' : 'Pair ChatLocal') : 'Pairing ' + pairing.status
+  const description = waiting
+    ? `<p>Request <code>${context.id}</code>. Pairing code <code>${pairing.code}</code>.</p>
+<p>Approve or deny the matching request in ChatLocal, then continue here.</p>`
+    : `<p>The local owner ${pairing.status} this request.</p>`
+  return pairingPage(response, status, heading, `<p>Confirm you started this request for ${escape(context.redirectOrigin)}.</p>
 <p>Local client registration <code>${escape(context.clientId)}</code>. Scope <code>${escape(context.scope)}</code>.</p>
 ${description}
-<form method="post"><button>Continue</button></form></html>`)
+<form method="post"><button>Continue</button></form>`)
+}
+
+function continueInBrowser(response, path) {
+  // Start a GET navigation outside the form redirect chain. Chrome applies form-action
+  // to that chain, including the provider's final cross-origin OAuth callback.
+  return pairingPage(response, 200, 'Completing pairing',
+    `<p>Returning to your OAuth client. <a href="${path}">Continue</a> if this page stays open.</p>`, path)
 }
 
 export function createIssuer(resource, registration, adapter, workspaceAvailable) {
@@ -153,9 +166,24 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
   provider.use(async (ctx, next) => {
     const resumeId = /^\/auth\/([a-zA-Z0-9_-]+)$/.exec(ctx.path)?.[1]
     const entry = pending.get(resumeId)
-    if (entry?.status !== 'canceled') await next()
-    if (entry?.status === 'awaiting-browser' && authorizationCodes.has(ctx)) {
-      await persistApproval(entry, ctx.oidc.grant, ctx.res)
+    if (entry?.status === 'awaiting-browser' && ctx.cookies.get(provider.cookieName('resume'), { signed: true }) === resumeId) {
+      if (entry.resuming) {
+        ctx.status = 409
+        ctx.body = 'Pairing is already completing. Return to ChatLocal.'
+        return
+      }
+      entry.resuming = true
+      try {
+        await next()
+        if (entry.status === 'awaiting-browser' && authorizationCodes.has(ctx)) {
+          await persistApproval(entry, ctx.oidc.grant, ctx.res)
+        }
+        if (entry.status === 'awaiting-browser' && entry.denied && ctx.status === 303) entry.status = 'consumed'
+      } finally {
+        entry.resuming = false
+      }
+    } else if (entry?.status !== 'canceled') {
+      await next()
     }
     if (entry?.status === 'canceled') {
       ctx.remove('Location')
@@ -180,10 +208,18 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
   return {
     handle,
     hasRegistration: grant => Boolean(matchesRegistration(grant, grant.clientId)),
-    pendingPairings() {
+    pendingPairings(includeCode = false) {
       const now = Date.now()
       return [...pending.values()].filter(entry => entry.status === 'pending' && entry.expiry > now)
-        .map(entry => ({ ...entry.context, expiresAt: entry.expiry }))
+        .map(entry => ({ ...entry.context, expiresAt: entry.expiry, ...(includeCode && { code: entry.code }) }))
+    },
+    pairingProgress() {
+      const entry = [...pending.values()].at(-1)
+      if (!entry) return null
+      if (entry.status === 'consumed') return entry.denied ? 'denied' : 'completed'
+      if (entry.status === 'canceled' || entry.expiry <= Date.now()) return 'expired'
+      if (entry.status === 'denied') return 'denied'
+      return entry.status === 'pending' ? 'waiting' : 'completing'
     },
     async clearPending() {
       const revoke = []
@@ -219,18 +255,38 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
       return entry.context
     },
     async pair(request, response, id, json) {
+      const wantsHtml = request.headers.accept?.includes('text/html')
+      const entry = activePairing(id)
+      if (wantsHtml && request.method !== 'GET' && (request.method !== 'POST' || request.headers.origin !== resource.origin)) {
+        return json(response, 403, { error: 'ORIGIN_DENIED' })
+      }
       let details
       try {
         details = await provider.interactionDetails(request, response)
       } catch {
+        if (wantsHtml) {
+          const verified = provider.createContext(request, response).cookies
+            .get(provider.cookieName('interaction'), { signed: true }) === id
+          if (verified && entry?.status === 'consumed') {
+            return pairingPage(response, 200, entry.denied ? 'Pairing denied' : 'Pairing completed',
+              '<p>Return to your OAuth client. Start a fresh connection there if it still needs access.</p>')
+          }
+          return pairingPage(response, 410, 'Pairing expired',
+            '<p>Start a fresh connection from your OAuth client.</p>')
+        }
         return json(response, 404, { error: 'PAIRING_UNKNOWN' })
       }
       if (details.uid !== id || details.prompt.name !== 'chatlocal' ||
           details.params.resource !== resource.href || details.params.scope !== scope) {
         return json(response, 404, { error: 'PAIRING_UNKNOWN' })
       }
-      const entry = activePairing(id)
-      const wantsHtml = request.headers.accept?.includes('text/html')
+      if (wantsHtml && entry?.status === 'awaiting-browser') return continueInBrowser(response, entry.resumePath)
+      if (wantsHtml && entry?.status === 'finishing') {
+        return pairingPage(response, 409, 'Completing pairing', '<p>Return to ChatLocal or refresh this page.</p>')
+      }
+      if (wantsHtml && entry?.status === 'canceled') {
+        return pairingPage(response, 410, 'Pairing expired', '<p>Start a fresh connection from your OAuth client.</p>')
+      }
       if (['finishing', 'awaiting-browser', 'consumed', 'canceled'].includes(entry?.status)) {
         return json(response, 410, { error: 'PAIRING_CLOSED' })
       }
@@ -260,8 +316,9 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
         return json(response, 409, { error: 'APPROVAL_REQUIRED' })
       }
       const denied = entry.status === 'denied'
-      entry.status = denied ? 'consumed' : 'finishing'
-      if (denied) return provider.interactionFinished(request, response, { error: 'access_denied' })
+      entry.denied = denied
+      entry.status = denied && !wantsHtml ? 'consumed' : 'finishing'
+      if (denied && !wantsHtml) return provider.interactionFinished(request, response, { error: 'access_denied' })
       const grant = new provider.Grant({
         accountId: owner, clientId: details.params.client_id,
         expiresIn: Math.max(1, Math.ceil((entry.expiry - Date.now()) / 1000)),
@@ -270,15 +327,16 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
       const canFinish = () => entry.status === 'finishing' && Date.now() < entry.expiry && !response.destroyed
       let returnTo
       try {
-        entry.grantId = await grant.save()
+        if (!denied) entry.grantId = await grant.save()
         if (canFinish()) {
-          returnTo = await provider.interactionResult(request, response, {
+          returnTo = await provider.interactionResult(request, response, denied ? { error: 'access_denied' } : {
             login: { accountId: owner, remember: false },
             consent: { grantId: entry.grantId },
             chatlocal: true,
           })
         }
       } finally {
+        if (wantsHtml && returnTo !== resource.origin + '/auth/' + id) returnTo = undefined
         if (!returnTo || !canFinish()) {
           returnTo = undefined
           await cancelPairing(entry)
@@ -288,7 +346,9 @@ export function createIssuer(resource, registration, adapter, workspaceAvailable
       if (response.destroyed) return
       if (!returnTo) return json(response, 410, { error: 'PAIRING_CLOSED' })
       entry.status = 'awaiting-browser'
+      entry.resumePath = '/auth/' + id
       entry.redirectDigest = fingerprintRedirect(details.params.redirect_uri)
+      if (wantsHtml) return continueInBrowser(response, entry.resumePath)
       return response.writeHead(303, { Location: returnTo, 'Content-Length': '0' }).end()
     },
   }
