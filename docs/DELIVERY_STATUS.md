@@ -2,6 +2,13 @@
 
 Handoff baseline: 2026-11-26. The loopback alpha supports OAuth-authorized reads, search, and atomic text publication in Edit, with locally approved commands in Run. The preliminary review accepted the prior loopback checkpoint. Native app, hosted connector, installer, and release gates remain pending.
 
+## macOS candidate cleanup · ready for pre-exposure review
+
+- **PASS · shutdown regression.** Runtime `7963b3ea213f9223a2fc685d80bb6e7dac24ecdf` assigns the shutdown promise before readline can emit close. The desktop bridge process test sends quit and SIGTERM while a fake owned route tears down. Before the fix the process exited after the stop signal and before the route closed. After the fix it recorded one Off action and exited after the delayed route close.
+- **PASS · status scope.** Desktop authorization uses the selected workspace and exact current registration from the daemon. Pairing phase comes from the pairing state. Hosted read activity only appears for an active scoped grant. Exact fixture verification is labeled as the local rehearsal. The failed-core instruction says to quit and reopen the app.
+- **PASS · rebuild and verification.** On Apple Silicon macOS 26.5.2 with Node 26.13.1, the focused tests, real local Chrome recovery run, strict ad-hoc bundle signature verification and `git diff --check` passed. First full run had one existing foreground-command timing assertion while the browser and build were running. A separate full run passed 94/94. The owner bundle is stamped with the runtime commit above.
+- **BLOCKED · independent review and hosted trial.** Funnel stayed off. The pending review is for the exact cleanup runtime. The existing plugin settings still need to be compared to the app-managed registration before Connect. Public TLS, actual approval, returned fixture text, pause/resume, revoke and owned-route shutdown remain **NOT RUN** for this build. [Trial procedure](OWNER_CANDIDATE.md#hosted-setup-after-review)
+
 ## Usable macOS candidate · local review checkpoint
 
 - **Build.** Started at PR #1 head `9b7e5af22869445901c59fce04cd5499ce4ff06f`. Owner runtime `b3d2d18c8a13c9e64ef2735c37b245e90f7d3d4e`. Apple Silicon on macOS 26.5.2, build 25F84. Native Swift/AppKit, bundled Node 26.13.1 and native file helper. No dependency version changes or additional runtime framework. The ad-hoc app passed `codesign --verify --deep --strict`. App bundle occupies 171 MiB, including 140 MiB for Node. Developer ID signing and notarization are **NOT RUN**. [Owner procedure](OWNER_CANDIDATE.md)
