@@ -29,6 +29,7 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let pairing = NSPopUpButton(frame: .zero, pullsDown: false)
     private lazy var picker = button("Choose Folder…", #selector(pickFolder))
     private lazy var fixture = button("Create Test Folder…", #selector(createFixture))
+    private lazy var readiness = button("Check Connection Readiness", #selector(checkReadiness))
     private lazy var demo = button("Start Local Rehearsal", #selector(startDemo))
     private lazy var hosted = button("Start ChatGPT Connection…", #selector(startHosted))
     private lazy var approve = button("Approve Matching Request", #selector(approvePairing))
@@ -60,7 +61,7 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pairing.target = self
         pairing.action = #selector(selectPairing)
         pairing.setAccessibilityLabel("Pending pairing requests")
-        let stack = NSStackView(views: [title, status, folder, row(picker, fixture),
+        let stack = NSStackView(views: [title, status, folder, row(picker, fixture, readiness),
             row(demo, hosted), guide, row(copyEndpoint, copyID, copyCredential),
             row(chatGPT, testPrompt), pairing, details, row(approve, deny),
             row(pauseButton, resumeButton, revokeButton, stopButton),
@@ -172,7 +173,10 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             let finished = busy
             busy = nil
-            if let error = message["error"] as? String { feedback.stringValue = error }
+            if let error = message["error"] as? String {
+                feedback.textColor = .systemOrange
+                feedback.stringValue = error
+            }
             if let result = message["result"] as? [String: Any] {
                 if let secret = result["secret"] as? String {
                     copy(secret, temporary: true)
@@ -183,6 +187,10 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     state = result
                     update()
                     if finished == "fixture" { pickFolder() }
+                    if let readiness = result["readiness"] as? String {
+                        feedback.textColor = .secondaryLabelColor
+                        feedback.stringValue = readiness
+                    }
                 }
             }
             update()
@@ -239,6 +247,7 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let interactive = child?.isRunning == true && (busy == nil || busy == "status")
         folder.stringValue = selected ?? "No folder selected"
         if busy == "hosted" { status.stringValue = "Checking Tailscale and HTTPS…" }
+        else if busy == "readiness" { status.stringValue = "Checking Tailscale readiness…" }
         else if paused { status.stringValue = "Paused • Remote access off" }
         else if verified { status.stringValue = "Verified sample.txt • Local rehearsal" }
         else if hostedRead { status.stringValue = "Hosted read observed • Check returned text in ChatGPT" }
@@ -266,6 +275,7 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let note = state["note"] as? String, !note.isEmpty { guide.stringValue += "\n" + note }
         picker.isEnabled = interactive && !ready
         fixture.isEnabled = interactive && !ready
+        readiness.isEnabled = interactive && !ready
         hosted.isEnabled = interactive && !ready && selected != nil
         demo.isEnabled = interactive && !ready && selected != nil && selected == state["fixture"] as? String
         pauseButton.isEnabled = interactive && ready && !paused
@@ -313,6 +323,7 @@ final class ChatLocal: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     @objc private func createFixture() { send("fixture") }
+    @objc private func checkReadiness() { send("readiness") }
     @objc private func startDemo() { send("demo") }
     @objc private func startHosted() {
         let alert = NSAlert()

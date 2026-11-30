@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
@@ -94,7 +95,8 @@ async function control(path, payload) {
 const run = promisify(execFile)
 async function funnelStatus() {
   const status = { backend: 'unavailable', configuration: 'unknown', publicReachability: 'unverified' }
-  const options = { timeout: 1500, maxBuffer: 256 * 1024 }
+  const options = { timeout: 1500, maxBuffer: 256 * 1024,
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'en_US.UTF-8', HOME: homedir(), TAILSCALE_BE_CLI: '1' } }
   try {
     const { stdout } = await run('tailscale', ['status', '--json', '--peers=false'], options)
     const backend = JSON.parse(stdout).BackendState

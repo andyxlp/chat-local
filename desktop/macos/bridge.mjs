@@ -12,7 +12,8 @@ import { startLocalAlpha } from '../../src/core/local-alpha.mjs'
 import { requestControl } from '../../src/cli/control.mjs'
 import { pairSyntheticClient, fixtureRedirect } from '../../scripts/synthetic-oauth.mjs'
 
-const tailscale = '/Applications/Tailscale.app/Contents/MacOS/tailscale'
+const tailscale = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
+const tailscaleEnv = { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8', HOME: homedir(), TAILSCALE_BE_CLI: '1' }
 const run = promisify(execFile)
 const port = 47382
 const target = 'http://127.0.0.1:' + port
@@ -67,13 +68,31 @@ async function control(path, payload) {
   return reply.body ? JSON.parse(reply.body) : undefined
 }
 
+function tailscaleDiagnostic({ stdout = '', stderr = '' }) {
+  const text = `${stdout}\n${stderr}`
+  if (/Tailscale GUI failed to start/i.test(text)) return 'Tailscale opened its macOS app instead of the CLI.'
+  if (/access denied|permission denied|not permitted|not authorized/i.test(text)) return 'Permission denied while running the Tailscale CLI.'
+}
+
 async function ts(args) {
+  let output
   try {
-    const r = await run(tailscale, args, { timeout: 3500, maxBuffer: 256 * 1024 })
-    return JSON.parse(r.stdout)
-  } catch {
-    throw stateError('Open the official Tailscale app and sign in to your tailnet, then retry. ChatLocal has not opened a route.')
+    output = await run(tailscale, args, { env: tailscaleEnv, timeout: 3500, maxBuffer: 256 * 1024 })
+  } catch (error) {
+    if (error.code === 'ENOENT') throw stateError('The Tailscale executable was not found in /Applications/Tailscale.app.')
+    if (error.killed && error.signal === 'SIGTERM') throw stateError('The Tailscale CLI timed out.')
+    if (error.code === 'EACCES' || error.code === 'EPERM') {
+      throw stateError('Permission denied while running the Tailscale CLI.')
+    }
+    throw stateError(tailscaleDiagnostic(error) ?? 'The Tailscale CLI could not complete the status check.')
   }
+  try {
+    const data = JSON.parse(output.stdout)
+    if (data && typeof data === 'object' && !Array.isArray(data)) return data
+  } catch {
+    // Some versions print a diagnostic and exit successfully.
+  }
+  throw stateError(tailscaleDiagnostic(output) ?? 'The Tailscale CLI returned malformed JSON.')
 }
 
 function routes(config) {
@@ -81,15 +100,18 @@ function routes(config) {
 }
 
 async function tunnelSource() {
-  const [status, config] = await Promise.all([ts(['status','--json','--peers=false']), ts(['funnel','status','--json'])])
-  const host = status.Self?.DNSName?.replace(/\.$/, '')
+  const status = await ts(['status','--json','--peers=false'])
+  if (status.BackendState === 'NeedsLogin') throw stateError('Tailscale is signed out.')
+  if (status.BackendState === 'NeedsMachineAuth') throw stateError('This Mac is awaiting tailnet approval.')
+  if (status.BackendState === 'Stopped') throw stateError('Tailscale is signed in but disconnected.')
+  if (status.BackendState !== 'Running') throw stateError('The Tailscale backend is not ready.')
+  const dnsName = status.Self?.DNSName
+  const host = typeof dnsName === 'string' ? dnsName.replace(/\.$/, '') : undefined
   const caps = new Set([...(status.Self?.Capabilities ?? []), ...Object.keys(status.Self?.CapMap ?? {})])
-  if (status.BackendState !== 'Running' || !host?.endsWith('.ts.net')) {
-    throw stateError('Sign in to Tailscale and enable MagicDNS. Then retry.')
-  }
-  if (!status.CertDomains?.includes(host) || !caps.has('funnel')) {
-    throw stateError('Enable HTTPS certificates and allow Funnel for this Mac in the Tailscale admin console. Then retry.')
-  }
+  if (!host?.endsWith('.ts.net')) throw stateError('Tailscale did not provide a MagicDNS hostname for this Mac.')
+  if (!status.CertDomains?.includes(host)) throw stateError('HTTPS certificates are unavailable for this Mac’s Tailscale hostname.')
+  if (!caps.has('funnel')) throw stateError('Funnel is not allowed for this Mac by its tailnet policy.')
+  const config = await ts(['funnel','status','--json'])
   if (routes(config).some(entry => entry?.TCP?.['443'] || entry?.Web?.[host+':443'] || entry?.AllowFunnel?.[host+':443'])) {
     throw stateError('Port 443 is already configured in Tailscale. Stop that route yourself before starting ChatLocal.')
   }
@@ -149,7 +171,7 @@ async function startRoute() {
   const check = await tunnelSource()
   if (check !== origin) throw stateError('This Mac’s HTTPS hostname changed. Stop and review the configured endpoint.')
   lifecycle.signal.throwIfAborted()
-  const owned = spawn(tailscale, ['funnel','--https=443','--set-path=/',target], { stdio: 'ignore' })
+  const owned = spawn(tailscale, ['funnel','--https=443','--set-path=/',target], { env: tailscaleEnv, stdio: 'ignore' })
   tunnel = owned
   owned.on('error', () => {})
   owned.once('exit', () => {
@@ -283,6 +305,10 @@ async function handle(command) {
       workspace = await realpath(command.path)
       verified = false
       break
+    case 'readiness':
+      if (service) throw stateError('Stop the current session before checking connection readiness.')
+      await tunnelSource()
+      return { ...await snapshot(), readiness: 'Tailscale connected. HTTPS certificates and Funnel are allowed. Port 443 is clear.' }
     case 'demo':
     case 'hosted':
       note = ''

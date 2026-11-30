@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 
 const mockTunnel = `
+import assert from 'node:assert/strict'
 import child from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { appendFileSync } from 'node:fs'
@@ -18,8 +19,17 @@ const host = 'desktop-fixture.example.ts.net'
 const origin = 'https://' + host
 let foreground = false
 const realSpawn = child.spawn
+const realExec = promisify(child.execFile)
 const fakeExec = (...args) => { throw Error('Unexpected subprocess') }
-fakeExec[promisify.custom] = async (_, args) => {
+function checkEnvironment(options) {
+  assert.equal(options.env.TAILSCALE_BE_CLI, '1')
+  assert.deepEqual(Object.keys(options.env).sort(), ['HOME','LANG','PATH','TAILSCALE_BE_CLI'])
+}
+fakeExec[promisify.custom] = async (file, args, options) => {
+  if (file !== '/Applications/Tailscale.app/Contents/MacOS/Tailscale' &&
+      file !== '/Applications/Tailscale.app/Contents/MacOS/tailscale') return realExec(file, args, options)
+  checkEnvironment(options)
+  appendFileSync(trace, args.join(' ') + '\\n')
   const data = args[0] === 'status'
     ? {BackendState:'Running', Self:{DNSName:host, Capabilities:['funnel']}, CertDomains:[host]}
     : foreground ? {Foreground:{owned:{AllowFunnel:{[host+':443']:true},
@@ -28,7 +38,9 @@ fakeExec[promisify.custom] = async (_, args) => {
 }
 child.execFile = fakeExec
 child.spawn = (file,...args) => {
-  if (!file.endsWith('/tailscale')) return realSpawn(file,...args)
+  if (!file.endsWith('/Tailscale')) return realSpawn(file,...args)
+  checkEnvironment(args[1])
+  appendFileSync(trace,'activate\\n')
   foreground = true
   const route = new EventEmitter()
   route.exitCode = route.signalCode = null
@@ -88,7 +100,11 @@ test('desktop quit and a signal share one shutdown and wait for the owned route'
   }
   bridge.kill('SIGTERM')
   assert.deepEqual(await finished,[0,null])
-  assert.equal(await readFile(trace,'utf8'),'stop\nclosed\n')
+  assert.deepEqual((await readFile(trace,'utf8')).trim().split('\n'),[
+    'status --json --peers=false','funnel status --json',
+    'status --json --peers=false','funnel status --json',
+    'activate','funnel status --json','stop','closed','funnel status --json',
+  ])
   const db = new DatabaseSync(join(state,'service','oauth.sqlite'),{readOnly:true})
   try {
     assert.equal(db.prepare("SELECT count(*) AS n FROM activity WHERE operation = 'mode_off'").get().n,1)
